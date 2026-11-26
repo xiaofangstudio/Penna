@@ -1,0 +1,9 @@
+INIT OK · Penna 文字处理 · 0.2.0
+TOOLS OK · penna_info / penna_read_text / penna_validate_package / penna_word_count
+penna_info OK · M1-E2E · 1204 字 / 1420 字符 / 45 段
+penna_read_text OK · 1549 字符 · 完整读取
+penna_read_text LIMIT OK · 200 字符截断 · truncated=true
+penna_word_count OK · 1204 字 / 1420 字符
+penna_validate_package OK · M1-E2E · issues=0
+BAD PATH OK · 相对路径被拒绝
+UNKNOWN TOOL OK · isError=true

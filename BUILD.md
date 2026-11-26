@@ -1,0 +1,215 @@
+# Penna 构建与验收
+
+> Papyra 办公套件之三 · 文字处理 · 版本 `0.1.0`（M0 骨架）· 2026-11-26
+
+## 一 环境
+
+| 项 | 版本 / 路径 |
+| --- | --- |
+| Windows | 10/11 x64，WebView2 Runtime |
+| Node.js | 22.x（本机 22.23.2） |
+| Rust | stable-x86_64-pc-windows-msvc |
+| Tauri | 2.x，NSIS 打包 |
+| 工程根 | `D:\20533\deskbox\fangwork\Papyra\Penna` |
+
+````powershell
+Set-Location 'D:\20533\deskbox\fangwork\Papyra\Penna'
+npm install
+````
+
+## 二 常用命令
+
+````powershell
+# 开发：Vite 1422 + Tauri 窗口
+npm run tauri dev
+
+# 只跑前端
+npm run dev            # http://127.0.0.1:1422
+
+# 类型检查 / Web 构建
+npx tsc --noEmit
+npm run build
+
+# Rust 单测
+Set-Location src-tauri; cargo test; Set-Location ..
+
+# 发布：release exe + NSIS
+npm run tauri build
+
+# 应用图标（改动 assets/penna-icon.svg 后）
+npm run icons
+
+# M0 端到端（需要已启动的窗口 + CDP）
+node scripts/e2e-m0.mjs
+
+# MCP stdio
+node scripts/mcp-smoke.mjs
+````
+
+## 三 发布与 CDP 验收
+
+````powershell
+# 1. 构建
+npm run tauri build
+
+# 2. 用隔离 WebView 数据目录启动 release，并开 CDP 9445
+$env:WEBVIEW2_USER_DATA_FOLDER='D:\20533\deskbox\fangwork\Papyra\Penna\review-0.1.0\webview-release'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9445'
+Start-Process 'D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\penna.exe' `
+  -WorkingDirectory 'D:\20533\deskbox\fangwork\Papyra\Penna'
+
+# 3. 对着 release 跑
+$env:PENNA_CDP='9445'
+$env:PENNA_REVIEW_DIR='D:\20533\deskbox\fangwork\Papyra\Penna\review-0.1.0'
+$env:PENNA_E2E_LOG='m0-e2e-release.txt'
+node scripts\e2e-m0.mjs
+
+# 4. release MCP
+$env:PENNA_EXE='...\src-tauri\target\release\penna.exe'
+$env:PENNA_REVIEW_DIR='...\review-0.1.0'
+$env:PENNA_SAMPLE='...\review-0.1.0\M0-E2E.penna'
+node scripts\mcp-smoke.mjs
+````
+
+dev 窗口用同样方式开 CDP `9446`，数据目录写 `review-m0\webview-dev`，避免和日常 Penna 数据混在一起。
+
+## 四 结构
+
+| 路径 | 职责 |
+| --- | --- |
+| `src/App.tsx` | 启动 / 欢迎 / 编辑器三态，打开保存、自动保存、离开确认、`window.__penna` 测试接缝 |
+| `src/components/Splash.tsx` | 820ms 启动页 |
+| `src/components/Welcome.tsx` | 左栏文案 + 最近文档卡片墙 |
+| `src/components/DocEditor.tsx` | Tiptap、A4 纸张层、页眉页脚、工具栏、状态栏 |
+| `src/editor/PageGaps.ts` | 分页 node decoration |
+| `src/editor/paginate.ts` | 屏外克隆测量、断点计算、派发 decoration |
+| `src/lib/model.ts` | A4 常量、字数统计、最近文档 |
+| `src/lib/tauri.ts` | `load_package / save_package / pickOpenPath / pickSavePath` |
+| `src-tauri/src/lib.rs` | `.penna` 读写、原子替换、正文抽取 |
+| `src-tauri/src/mcp.rs` | `--mcp` stdio 服务，4 个只读工具 |
+| `tools/shot.ps1` | 虚拟桌面启动 + `PrintWindow` 截图，截完立即关闭桌面 |
+
+## 五 A4 与分页口径
+
+- 96dpi 像素：纸 **794×1123**，左右边距 **94**，上下边距 **76**，版心 **606×971**，页间距 **36**，页距 **1159**。
+- 分页不改文档：`PageGaps` 给每页首块加 `padding-top: 36px`，`document.json` 里没有分页节点。
+- `paginate()` 克隆 `.penna-prose` 到屏外，先去掉旧 `.page-gap` 与 padding，再按顶层块 `getBoundingClientRect()` 累加高度算断点。
+- 测量以“内容顶 + 971px”为界；遇到超长单块时整块下移，块内不拆行（M0 已知边界）。
+
+## 六 数据与保存
+
+- `.penna` 是目录包：`document.json`、`page.json`、`comments.json`、`media/`、`snapshots/`。
+- 路径必须绝对；无 `.penna` 后缀自动补齐；同名普通文件拒绝覆盖。
+- document/page 写入顺序：写 `.penna-tmp` → 备份 `.penna-bak` → 替换正式文件。
+- 保存后 1.4 秒防抖自动写盘 + 30 秒兜底；新文档无路径时弹原生保存框。
+- 标题取目录名；目录改名后标题随之变化（文档元数据字段留到 M1）。
+
+## 七 M0 验收基线（0.1.0）
+
+### 7.1 自动化
+
+`review-0.1.0/m0-e2e-release.txt`：
+
+- 欢迎页 / 新建 / 8 页排版 / 页边界 / 样式菜单 / 保存 / 最近 / 重开 / 900 布局 / 自动保存 / 撤销后回写 / 离开确认全部通过。
+- 70 段正文样张（含标题与引言共 74 块）**4,782 字 / 5,631 字符 / 8 页**，首行距页顶 **76px**，页眉页脚各 8 份。
+- `.penna` 保存后 `document.json` **26,793 B**，重开后页数与字数一致。
+- 最小窗口 900×620：工具条 325–575px，纸张 794，无横向溢出。
+
+`review-0.1.0/mcp-test.txt` / `mcp-release-run.txt`：4 工具、截断、相对路径拒绝、未知工具全通过。
+
+`review-0.1.0/rust-test.txt`：4 个单测通过（往返、补后缀、拒相对路径、拒普通文件）。
+
+### 7.2 构建
+
+- Web：150 modules，`index-CfTZ87x4.js` 477.40 kB，`index-nD5_A3tD.css` 21.92 kB。
+- release：`penna.exe` 3,813,888 B；NSIS `Penna_0.1.0_x64-setup.exe` 1,326,135 B（1.26 MiB）。
+- SHA-256：
+  - exe `94C9A5694622216B180BC82ABB99E312C9247D151DB518231E249C8DF97F18A2`
+  - setup `934D727CC8CF7D1D54EA98878721A9295BF21A30644248AF0DC4B9CE025DABA0`
+
+### 7.3 截图
+
+正式截图在 `review-0.1.0`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `000-splash.png` | 启动页 |
+| `001-welcome.png` | 欢迎页空态 |
+| `002-new-document.png` | 新建空白 A4 |
+| `003-paginated.png` | 8 页样张首屏 |
+| `004-page-boundary.png` | 页脚与下一页页眉交界 |
+| `005-style-menu.png` | 段落样式菜单 |
+| `006-recent.png` | 最近文档 |
+| `007-reopen.png` | 保存后重开 |
+| `008-editor-900.png` | 900×620 编辑器 |
+| `009-welcome-900.png` | 900×620 欢迎页 |
+| `010-leave-modal.png` | 未保存离开确认 |
+| `011-native-welcome.png` | 虚拟桌面里的原生窗口 |
+
+## 八 M1 验收（0.2.0）
+
+### 8.1 自动化
+
+`scripts/e2e-m1.mjs` 在 dev 窗口跑通：9 项样式菜单 → 字色 / 高亮 → H4 → 图片文件读入 → 2×2 表格 → 下方插行 → 保存重开 → 900 布局。
+
+- 基准长文 3 页：H4 / H5、引用、代码块、无序列表、表格、链接、高亮均渲染。
+- 朱红字 `#c92a2a` 写进 `textStyle`；样式菜单 9 项，段落改 H4 后 `h4×2`。
+- 520×300 PNG 读入，节点 `width=520 / height=300`，渲染 520px，版心 606px。
+- 插入 2×2 带标题行，表内菜单 8 项；下方插行后 3 行，输入保留。
+- `document.json` 36,138 B，2 表 / 1 图 / 字色 / 高亮 / 链接 / 上下标 / 删除线全在；重开 3 页。
+- M0 全流程在 0.2.0 代码上重跑通过，8 页样张 / 自动保存 / 撤销 / 900 / 离开确认无回退。
+- 900 宽：格式条 scrollWidth = clientWidth = 900，最右图片按钮 826px，纸张 794px。
+
+release 复跑：`review-0.2.0/release-m1-e2e.log`、`release-m0-e2e.log`、`mcp-test.txt`；截图 `release/100`–`108`。900 弹层：表格 595–797 / 95–315，样式菜单 447–673 / 50–450，均在 900×620 内。
+
+### 8.2 构建
+
+Web：168 modules，主 JS 563.74 kB、CSS 27.39 kB；Tauri release 3m 56s，exe 3,842,560 B，NSIS 1.29 MiB（1,354,405 B）。
+
+### 8.3 dev 窗口的稳妥启动
+
+`npm run tauri dev` 被外层任务结束时，Vite 子进程可能一起退出。可拆成两步：
+
+````powershell
+npm run dev   # 留一个终端
+$env:WEBVIEW2_USER_DATA_FOLDER='...\review-0.2.0\webview-dev'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9446'
+Start-Process '...\src-tauri\target\debug\penna.exe' -WorkingDirectory '...\Penna'
+````
+
+### 8.4 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 3,842,560 B | `90FC82E1C0ED27BFED9C24DCCB694DE68C2C53896D0994DBF7DC3C6D1C4179C6` |
+| `Penna_0.2.0_x64-setup.exe` | 1,354,405 B | `E42222B8E085538530C2EA8DAC1B33E05992FA08A5B9B84E5FB17E9206EC39C0` |
+
+均未签名，`release-0.2.0.sha256` 已写入；0.1.0 安装包保留。
+
+## 九 踩坑记录
+
+1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
+2. **分页间距污染测量**：克隆 DOM 时必须先移除旧 `.page-gap` 与 `padding-top`，否则第二页起点把上一页间距算进去，页数越滚越大。
+3. **页脚页码写死页数**：页脚要用 `footerText(index)` 以最终 `pages` 渲染，不能先渲染后算页数。
+4. **打开已有文档显示“尚未保存”**：open 后要设 `savedAt=Date.now()`，否则状态栏把已落盘文档当新文档；E2E 断言“已保存”会抓到。
+5. **样式菜单透明**：`rgba(255,255,255,.92)` + 背景模糊会让正文透上来，截图不可读；弹层改纯白。
+6. **900px 最近文档单列**：单列会把卡片拉到 530px 宽，只剩一格很空；保留 2 列，卡片宽度约 255px。
+7. **测试接缝别直连实现**：E2E 走 `window.__penna`，但保存/打开仍调真实 Rust command，不能只 mock 前端。
+8. **MCP 与前端字数口径**：中文按字、英文按词、字符不计空白；两侧都按这一口径，避免同一文档两个字数。
+
+## 十 已知边界
+
+- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。批注、目录、docx、PDF、打印仍未做。
+- 分页按顶层块，超长单块不拆行；整张表比一页高会溢出，不做表内分页。
+- 图片以 data URL 内嵌，`media/` 仍为空；无拖放 / 粘贴截图、裁剪、旋转、环绕。
+- 表格无合并单元格、列宽 / 行高拖动、斜线表头。
+- 原生打开 / 保存对话框已接 `dialog:default` 权限，自动化未点选对话框，走绝对路径接缝。
+- 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
+- 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
+
+*小方工作室 · Penna · 构建与验收 · 0.2.0 · 2026-11-26*
+
+
+
+
+

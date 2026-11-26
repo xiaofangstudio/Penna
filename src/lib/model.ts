@@ -1,0 +1,122 @@
+import type { JSONContent } from "@tiptap/core";
+
+export type PageSettings = {
+  paper: string;
+  widthMm: number;
+  heightMm: number;
+  marginTopMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  marginRightMm: number;
+  header: string;
+  footer: string;
+};
+
+export type DocumentPackage = {
+  document: JSONContent;
+  page: PageSettings;
+  title: string;
+  path: string | null;
+};
+
+export type RecentDocument = {
+  path: string;
+  title: string;
+  words: number;
+  updated: number;
+};
+
+export const A4_PAGE: PageSettings = {
+  paper: "A4",
+  widthMm: 210,
+  heightMm: 297,
+  marginTopMm: 20,
+  marginBottomMm: 20,
+  marginLeftMm: 25,
+  marginRightMm: 25,
+  header: "",
+  footer: "第 {page} 页 / 共 {pages} 页",
+};
+
+export const EMPTY_DOCUMENT: JSONContent = {
+  type: "doc",
+  content: [{ type: "paragraph" }],
+};
+
+export const MM_TO_PX = 96 / 25.4;
+
+export type PageMetrics = {
+  pageWidth: number;
+  pageHeight: number;
+  marginX: number;
+  marginY: number;
+  marginBottom: number;
+  contentWidth: number;
+  contentHeight: number;
+};
+
+export function pageMetrics(page: PageSettings) {
+  const pageWidth = Math.round(page.widthMm * MM_TO_PX);
+  const pageHeight = Math.round(page.heightMm * MM_TO_PX);
+  const marginX = Math.round(page.marginLeftMm * MM_TO_PX);
+  const marginY = Math.round(page.marginTopMm * MM_TO_PX);
+  const marginBottom = Math.round(page.marginBottomMm * MM_TO_PX);
+  return {
+    pageWidth,
+    pageHeight,
+    marginX,
+    marginY,
+    marginBottom,
+    contentWidth: pageWidth - marginX * 2,
+    contentHeight: pageHeight - marginY - marginBottom,
+  };
+}
+
+export function countText(text: string) {
+  const cjk = text.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g)?.length ?? 0;
+  const latin = text.match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g)?.length ?? 0;
+  return {
+    words: cjk + latin,
+    chars: text.replace(/\s/g, "").length,
+  };
+}
+
+export function formatTime(value: number) {
+  const date = new Date(value);
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (sameDay) return `今天 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const RECENT_KEY = "penna:recent";
+
+export function loadRecent(): RecentDocument[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as RecentDocument[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && typeof item.path === "string" && typeof item.title === "string").slice(0, 8);
+  } catch {
+    return [];
+  }
+}
+
+export function rememberRecent(entry: RecentDocument) {
+  const next = [entry, ...loadRecent().filter((item) => item.path !== entry.path)].slice(0, 8);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function forgetRecent(path: string) {
+  const next = loadRecent().filter((item) => item.path !== path);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function titleFromPath(path: string) {
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? "未命名文档";
+  return name.replace(/\.penna$/i, "");
+}

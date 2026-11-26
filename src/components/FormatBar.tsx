@@ -1,0 +1,339 @@
+import { useEffect, useRef, useState } from "react";
+import type { Editor } from "@tiptap/core";
+import { Icon } from "./Icons";
+
+type Popover = "color" | "highlight" | "table" | "link" | null;
+
+const TEXT_COLORS = [
+  { value: "#222733", label: "墨黑" },
+  { value: "#3b5bdb", label: "靛蓝" },
+  { value: "#0e9f6e", label: "翠绿" },
+  { value: "#0b7285", label: "湖蓝" },
+  { value: "#7048e8", label: "紫罗兰" },
+  { value: "#c92a2a", label: "朱红" },
+  { value: "#d9480f", label: "橙褐" },
+  { value: "#868e96", label: "灰" },
+];
+const HIGHLIGHTS = [
+  { value: "#ffe066", label: "柠黄" },
+  { value: "#ffd8a8", label: "杏橙" },
+  { value: "#ffdeeb", label: "樱粉" },
+  { value: "#d3f9d8", label: "薄荷" },
+  { value: "#d0ebff", label: "天蓝" },
+  { value: "#e5dbff", label: "淡紫" },
+];
+const FONT_SIZES = [
+  { value: "", label: "默认" },
+  { value: "12px", label: "12" },
+  { value: "14px", label: "14" },
+  { value: "16px", label: "16" },
+  { value: "18px", label: "18" },
+  { value: "20px", label: "20" },
+  { value: "24px", label: "24" },
+  { value: "30px", label: "30" },
+];
+const FONT_FAMILIES = [
+  { value: "", label: "字体" },
+  { value: "SimSun, 'Songti SC', serif", label: "宋体" },
+  { value: "SimHei, 'Heiti SC', sans-serif", label: "黑体" },
+  { value: "KaiTi, 'Kaiti SC', serif", label: "楷体" },
+  { value: "FangSong, 'FangSong SC', serif", label: "仿宋" },
+  { value: "Georgia, 'Times New Roman', serif", label: "西文衬线" },
+];
+
+function normalizeHref(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (/^(https?:|mailto:|tel:)/i.test(trimmed) || trimmed.startsWith("#")) return trimmed;
+  return `https://${trimmed}`;
+}
+
+export function FormatBar({
+  editor,
+  revision,
+  onImage,
+}: {
+  editor: Editor | null;
+  revision: number;
+  onImage: () => void;
+}) {
+  const [open, setOpen] = useState<Popover>(null);
+  const [linkValue, setLinkValue] = useState("");
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest(".format-bar")) setOpen(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!editor) return <div className="format-bar" />;
+  void revision;
+
+  const inTable = editor.isActive("table");
+  const currentSize = (editor.getAttributes("textStyle").fontSize as string | undefined) ?? "";
+  const currentFamily = (editor.getAttributes("textStyle").fontFamily as string | undefined) ?? "";
+  const currentColor = (editor.getAttributes("textStyle").color as string | undefined) ?? "";
+  const currentHighlight = (editor.getAttributes("highlight").color as string | undefined) ?? "";
+
+  const applyLink = () => {
+    const href = normalizeHref(linkValue);
+    if (!href) {
+      editor.chain().focus().extendMarkRange("link").unsetLink().run();
+      setOpen(null);
+      return;
+    }
+    if (editor.state.selection.empty) {
+      editor
+        .chain()
+        .focus()
+        .insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] })
+        .run();
+    } else {
+      editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+    }
+    setOpen(null);
+  };
+
+  const tableActions = [
+    { label: "上方插行", run: () => editor.chain().focus().addRowBefore().run() },
+    { label: "下方插行", run: () => editor.chain().focus().addRowAfter().run() },
+    { label: "左侧插列", run: () => editor.chain().focus().addColumnBefore().run() },
+    { label: "右侧插列", run: () => editor.chain().focus().addColumnAfter().run() },
+    { label: "删除行", run: () => editor.chain().focus().deleteRow().run() },
+    { label: "删除列", run: () => editor.chain().focus().deleteColumn().run() },
+    { label: "切换标题行", run: () => editor.chain().focus().toggleHeaderRow().run() },
+    { label: "删除表格", run: () => editor.chain().focus().deleteTable().run(), danger: true },
+  ];
+
+  return (
+    <div className="format-bar" ref={wrapRef}>
+      <div className="format-track">
+        <div className="format-group">
+          <button className={`tool-btn ${editor.isActive("bold") ? "active" : ""}`} title="加粗 Ctrl+B" onClick={() => editor.chain().focus().toggleBold().run()}>
+            <span className="glyph bold">B</span>
+          </button>
+          <button className={`tool-btn ${editor.isActive("italic") ? "active" : ""}`} title="斜体 Ctrl+I" onClick={() => editor.chain().focus().toggleItalic().run()}>
+            <span className="glyph italic">I</span>
+          </button>
+          <button className={`tool-btn ${editor.isActive("underline") ? "active" : ""}`} title="下划线 Ctrl+U" onClick={() => editor.chain().focus().toggleUnderline().run()}>
+            <span className="glyph underline">U</span>
+          </button>
+          <button className={`tool-btn ${editor.isActive("strike") ? "active" : ""}`} title="删除线" onClick={() => editor.chain().focus().toggleStrike().run()}>
+            <span className="glyph strike">S</span>
+          </button>
+          <button className={`tool-btn ${editor.isActive("code") ? "active" : ""}`} title="行内代码" onClick={() => editor.chain().focus().toggleCode().run()}>
+            <Icon name="code" size={17} />
+          </button>
+        </div>
+
+        <span className="format-sep" />
+
+        <div className="format-group">
+          <select
+            className="fmt-select size"
+            title="字号"
+            value={currentSize}
+            onChange={(event) => editor.chain().focus().setFontSize(event.target.value || null).run()}
+          >
+            {FONT_SIZES.map((item) => (
+              <option key={item.label} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+          <select
+            className="fmt-select family"
+            title="字体"
+            value={FONT_FAMILIES.some((item) => item.value === currentFamily) ? currentFamily : ""}
+            onChange={(event) => editor.chain().focus().setFontFamily(event.target.value || null).run()}
+          >
+            {FONT_FAMILIES.map((item) => (
+              <option key={item.label} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <span className="format-sep" />
+
+        <div className="format-group">
+          <button className={`tool-btn ${editor.isActive({ textAlign: "left" }) ? "active" : ""}`} title="左对齐" onClick={() => editor.chain().focus().setTextAlign("left").run()}>
+            <Icon name="align-left" size={17} />
+          </button>
+          <button className={`tool-btn ${editor.isActive({ textAlign: "center" }) ? "active" : ""}`} title="居中" onClick={() => editor.chain().focus().setTextAlign("center").run()}>
+            <Icon name="align-center" size={17} />
+          </button>
+          <button className={`tool-btn ${editor.isActive({ textAlign: "right" }) ? "active" : ""}`} title="右对齐" onClick={() => editor.chain().focus().setTextAlign("right").run()}>
+            <Icon name="align-right" size={17} />
+          </button>
+          <button className={`tool-btn ${editor.isActive({ textAlign: "justify" }) ? "active" : ""}`} title="两端对齐" onClick={() => editor.chain().focus().setTextAlign("justify").run()}>
+            <Icon name="align-justify" size={17} />
+          </button>
+        </div>
+
+        <span className="format-sep" />
+
+        <div className="format-group">
+          <div className="fmt-anchor">
+            <button className={`tool-btn ${currentColor ? "active" : ""}`} title="文字颜色" onClick={() => setOpen(open === "color" ? null : "color")}>
+              <Icon name="palette" size={17} />
+              {currentColor ? <i className="color-dot" style={{ background: currentColor }} /> : null}
+            </button>
+            {open === "color" ? (
+              <div className="fmt-popover palette-pop">
+                <div className="fmt-pop-title">文字颜色</div>
+                <div className="swatch-grid">
+                  {TEXT_COLORS.map((color) => (
+                    <button
+                      key={color.value}
+                      className={`swatch ${currentColor === color.value ? "active" : ""}`}
+                      title={color.label}
+                      style={{ background: color.value }}
+                      onClick={() => {
+                        editor.chain().focus().setColor(color.value).run();
+                        setOpen(null);
+                      }}
+                    />
+                  ))}
+                </div>
+                <button className="pop-clear" onClick={() => { editor.chain().focus().unsetColor().run(); setOpen(null); }}>恢复默认颜色</button>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="fmt-anchor">
+            <button className={`tool-btn ${currentHighlight ? "active" : ""}`} title="高亮背景" onClick={() => setOpen(open === "highlight" ? null : "highlight")}>
+              <Icon name="highlight" size={17} />
+              {currentHighlight ? <i className="color-dot" style={{ background: currentHighlight }} /> : null}
+            </button>
+            {open === "highlight" ? (
+              <div className="fmt-popover palette-pop">
+                <div className="fmt-pop-title">高亮背景</div>
+                <div className="swatch-grid">
+                  {HIGHLIGHTS.map((color) => (
+                    <button
+                      key={color.value}
+                      className={`swatch soft ${currentHighlight === color.value ? "active" : ""}`}
+                      title={color.label}
+                      style={{ background: color.value }}
+                      onClick={() => {
+                        editor.chain().focus().setHighlight({ color: color.value }).run();
+                        setOpen(null);
+                      }}
+                    />
+                  ))}
+                </div>
+                <button className="pop-clear" onClick={() => { editor.chain().focus().unsetHighlight().run(); setOpen(null); }}>清除高亮</button>
+              </div>
+            ) : null}
+          </div>
+
+          <button className={`tool-btn ${editor.isActive("superscript") ? "active" : ""}`} title="上标" onClick={() => editor.chain().focus().toggleSuperscript().run()}>
+            <span className="glyph sup">X<sup>2</sup></span>
+          </button>
+          <button className={`tool-btn ${editor.isActive("subscript") ? "active" : ""}`} title="下标" onClick={() => editor.chain().focus().toggleSubscript().run()}>
+            <span className="glyph sub">X<sub>2</sub></span>
+          </button>
+          <div className="fmt-anchor">
+            <button className={`tool-btn ${editor.isActive("link") ? "active" : ""}`} title="链接" onClick={() => { setLinkValue(editor.getAttributes("link").href ?? ""); setOpen(open === "link" ? null : "link"); }}>
+              <Icon name="link" size={17} />
+            </button>
+            {open === "link" ? (
+              <div className="fmt-popover link-pop">
+                <div className="fmt-pop-title">插入链接</div>
+                <input
+                  className="fmt-input"
+                  placeholder="https:// 或邮箱地址"
+                  value={linkValue}
+                  autoFocus
+                  onChange={(event) => setLinkValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") { event.preventDefault(); applyLink(); }
+                  }}
+                />
+                <div className="link-actions">
+                  <button className="pop-clear" onClick={() => { editor.chain().focus().extendMarkRange("link").unsetLink().run(); setOpen(null); }}>移除链接</button>
+                  <button className="pop-confirm" onClick={applyLink}>应用</button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+          <button className="tool-btn" title="清除格式" onClick={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}>
+            <Icon name="eraser" size={17} />
+          </button>
+        </div>
+
+        <span className="format-sep" />
+
+        <div className="format-group">
+          <button className={`tool-btn ${editor.isActive("bulletList") ? "active" : ""}`} title="无序列表" onClick={() => editor.chain().focus().toggleBulletList().run()}>
+            <Icon name="list" size={17} />
+          </button>
+          <button className={`tool-btn ${editor.isActive("orderedList") ? "active" : ""}`} title="有序列表" onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+            <Icon name="ordered" size={17} />
+          </button>
+          <button className={`tool-btn ${editor.isActive("blockquote") ? "active" : ""}`} title="引用" onClick={() => editor.chain().focus().toggleBlockquote().run()}>
+            <Icon name="quote" size={17} />
+          </button>
+          <button className={`tool-btn ${editor.isActive("codeBlock") ? "active" : ""}`} title="代码块" onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
+            <Icon name="code" size={17} />
+          </button>
+        </div>
+
+        <span className="format-sep" />
+
+        <div className="format-group">
+          <div className="fmt-anchor">
+            <button className={`tool-btn ${inTable ? "active" : ""}`} title="表格" onClick={() => setOpen(open === "table" ? null : "table")}>
+              <Icon name="table" size={17} />
+            </button>
+            {open === "table" ? (
+              <div className="fmt-popover table-pop">
+                <div className="fmt-pop-title">{inTable ? "表格操作" : "在光标处插入表格"}</div>
+                {inTable ? (
+                  <div className="table-action-grid">
+                    {tableActions.map((action) => (
+                      <button key={action.label} className={`table-action ${action.danger ? "danger" : ""}`} onClick={() => { action.run(); setOpen(null); }}>
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    <div className="insert-grid">
+                      {[1, 2, 3, 4].map((rows) =>
+                        [1, 2, 3, 4].map((cols) => (
+                          <button
+                            key={`${rows}-${cols}`}
+                            className="insert-cell"
+                            title={`${rows} 行 × ${cols} 列`}
+                            onClick={() => { editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run(); setOpen(null); }}
+                          >
+                            <span>{rows}×{cols}</span>
+                          </button>
+                        )),
+                      )}
+                    </div>
+                    <button className="pop-confirm wide" onClick={() => { editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); setOpen(null); }}>插入 3×3 表格</button>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+          <button className="tool-btn" title="插入图片" onClick={onImage}>
+            <Icon name="image" size={17} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

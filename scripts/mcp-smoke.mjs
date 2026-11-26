@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const exe = process.env.PENNA_EXE || path.join(root, "src-tauri", "target", "debug", "penna.exe");
+const review = process.env.PENNA_REVIEW_DIR || path.join(root, "review-m0");
+const sample = process.env.PENNA_SAMPLE || path.join(review, "M0-E2E.penna");
+assert.ok(fs.existsSync(exe), `缺少 ${exe}`);
+assert.ok(fs.existsSync(sample), `缺少 ${sample}，先跑 e2e-m0.mjs`);
+
+const child = spawn(exe, ["--mcp"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+const responses = new Map();
+const waiters = new Map();
+const stderr = [];
+readline.createInterface({ input: child.stdout }).on("line", (line) => {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    console.error("非 JSON 行：", line);
+    return;
+  }
+  responses.set(message.id, message);
+  const resolve = waiters.get(message.id);
+  if (resolve) {
+    waiters.delete(message.id);
+    resolve(message);
+  }
+});
+readline.createInterface({ input: child.stderr }).on("line", (line) => stderr.push(line));
+
+let sequence = 0;
+const rpc = (method, params) =>
+  new Promise((resolve, reject) => {
+    sequence += 1;
+    const id = `req-${sequence}`;
+    const timer = setTimeout(() => reject(new Error(`MCP 响应超时：${method}`)), 15000);
+    waiters.set(id, (message) => {
+      clearTimeout(timer);
+      resolve(message);
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+  });
+
+const lines = [];
+const log = (line) => {
+  lines.push(line);
+  console.log(line);
+};
+
+const initialized = await rpc("initialize", {
+  protocolVersion: "2025-06-18",
+  capabilities: {},
+  clientInfo: { name: "penna-e2e", version: "0.2.0" },
+});
+assert.equal(initialized.result?.serverInfo?.name, "penna");
+assert.equal(initialized.result?.serverInfo?.version, "0.2.0");
+assert.equal(initialized.result?.protocolVersion, "2025-06-18");
+assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
+log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
+
+const catalog = await rpc("tools/list", {});
+const names = catalog.result.tools.map((tool) => tool.name);
+assert.deepEqual(names.sort(), ["penna_info", "penna_read_text", "penna_validate_package", "penna_word_count"]);
+for (const tool of catalog.result.tools) {
+  assert.equal(tool.inputSchema.type, "object");
+  assert.ok(tool.inputSchema.required.includes("path"));
+}
+log(`TOOLS OK · ${names.join(" / ")}`);
+
+const call = async (name, args) => {
+  const response = await rpc("tools/call", { name, arguments: args });
+  assert.equal(response.result?.isError, false, `${name} 返回错误：${response.result?.content?.[0]?.text}`);
+  return JSON.parse(response.result.content[0].text);
+};
+
+const info = await call("penna_info", { path: sample });
+assert.equal(info.title, "M1-E2E");
+assert.ok(info.words > 1000, `字数异常 ${info.words}`);
+assert.ok(info.chars >= info.words);
+assert.ok(info.paragraphs >= 27, `段落数异常 ${info.paragraphs}`);
+log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段`);
+
+const text = await call("penna_read_text", { path: sample });
+assert.ok(text.text.startsWith("M1 能写"));
+assert.ok(text.text.includes("富文本、表格与图片"));
+assert.equal(text.truncated, false);
+assert.ok(text.totalChars > 1300);
+log(`penna_read_text OK · ${text.totalChars} 字符 · 完整读取`);
+
+const clipped = await call("penna_read_text", { path: sample, limit: 200 });
+assert.equal(clipped.text.length <= 200, true);
+assert.equal(clipped.truncated, true);
+assert.ok(clipped.totalChars > 1300);
+log("penna_read_text LIMIT OK · 200 字符截断 · truncated=true");
+
+const count = await call("penna_word_count", { path: sample });
+assert.equal(count.words, info.words);
+assert.equal(count.chars, info.chars);
+log(`penna_word_count OK · ${count.words} 字 / ${count.chars} 字符`);
+
+const validation = await call("penna_validate_package", { path: sample });
+assert.equal(validation.ok, true);
+assert.deepEqual(validation.issues, []);
+log(`penna_validate_package OK · ${validation.title} · issues=0`);
+
+const bad = await rpc("tools/call", { name: "penna_info", arguments: { path: "relative.penna" } });
+assert.equal(bad.result?.isError, true);
+assert.match(bad.result.content[0].text, /绝对路径/);
+log("BAD PATH OK · 相对路径被拒绝");
+
+const unknown = await rpc("tools/call", { name: "penna_unknown", arguments: {} });
+assert.equal(unknown.result?.isError, true);
+log("UNKNOWN TOOL OK · isError=true");
+
+child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "exit" })}\n`);
+await new Promise((resolve) => child.on("exit", resolve));
+assert.ok(stderr.some((line) => line.includes("stdio server ready")));
+assert.ok(stderr.some((line) => line.includes("bye")));
+fs.writeFileSync(path.join(review, "mcp-test.txt"), `${lines.join("\n")}\n`, "utf8");
+console.log("\nPENNA MCP CHECKS PASSED");
+
+
+

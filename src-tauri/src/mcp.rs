@@ -1,0 +1,285 @@
+//! Penna 自带 MCP（Model Context Protocol）stdio 服务。
+//!
+//! `Penna.exe --mcp` 进入本模块，只通过 stdin / stdout 交换 JSON-RPC；
+//! 工具只读本机 `.penna` 目录包，不创建窗口，也不依赖前端状态。
+
+use crate::read_package;
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+
+const PROTOCOL_FALLBACK: &str = "2024-11-05";
+
+pub fn run_stdio() -> i32 {
+    eprintln!("[penna-mcp] stdio server ready");
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("[penna-mcp] read error: {error}");
+                return 1;
+            }
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request: Value = match serde_json::from_str(line.trim()) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("[penna-mcp] invalid json: {error}");
+                let response = error_response(Value::Null, -32700, "JSON 解析失败");
+                let _ = writeln!(stdout, "{response}");
+                let _ = stdout.flush();
+                continue;
+            }
+        };
+        if request.get("method").and_then(Value::as_str) == Some("exit") {
+            break;
+        }
+        let Some(id) = request.get("id").cloned() else {
+            continue;
+        };
+        let method = request.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = request.get("params").cloned().unwrap_or(Value::Null);
+        let response = match method {
+            "initialize" => initialize_result(id, &params),
+            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+            "tools/list" => json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_definitions() } }),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                tool_result(id, call_tool(name, &arguments))
+            }
+            _ => error_response(id, -32601, "不支持的方法"),
+        };
+        let _ = writeln!(stdout, "{response}");
+        let _ = stdout.flush();
+    }
+    eprintln!("[penna-mcp] bye");
+    0
+}
+
+fn initialize_result(id: Value, params: &Value) -> Value {
+    let version = params
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .unwrap_or(PROTOCOL_FALLBACK);
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "protocolVersion": version,
+            "capabilities": { "tools": { "listChanged": false } },
+            "serverInfo": {
+                "name": "penna",
+                "title": "Penna 文字处理",
+                "version": env!("CARGO_PKG_VERSION")
+            },
+            "instructions": "Penna 的本地文档工具。路径必须是本机绝对路径；只读检查 .penna 目录包（document.json / page.json），不修改原文件。"
+        }
+    })
+}
+
+fn error_response(id: Value, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message }
+    })
+}
+
+fn tool_result(id: Value, output: Result<Value, String>) -> Value {
+    match output {
+        Ok(value) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&value).unwrap_or_default() }],
+                "isError": false
+            }
+        }),
+        Err(error) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "content": [{ "type": "text", "text": error }],
+                "isError": true
+            }
+        }),
+    }
+}
+
+fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
+    match name {
+        "penna_info" => info(arguments),
+        "penna_read_text" => read_text(arguments),
+        "penna_word_count" => word_count(arguments),
+        "penna_validate_package" => validate(arguments),
+        _ => Err(format!("未知工具：{name}")),
+    }
+}
+
+fn path_argument(arguments: &Value) -> Result<String, String> {
+    arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .map(|value| value.to_string())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "缺少 path 参数".into())
+}
+
+fn info(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let (words, chars) = count_words(&package.text);
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "title": package.title,
+        "bytes": package.bytes,
+        "words": words,
+        "chars": chars,
+        "paragraphs": count_nodes(&package.document, "paragraph"),
+    }))
+}
+
+fn read_text(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let limit = arguments
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(20000)
+        .clamp(200, 200000) as usize;
+    let text = package.text;
+    let truncated = text.chars().count() > limit;
+    let body: String = text.chars().take(limit).collect();
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "text": body,
+        "truncated": truncated,
+        "totalChars": text.chars().count(),
+    }))
+}
+
+fn word_count(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let (words, chars) = count_words(&package.text);
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "title": package.title,
+        "words": words,
+        "chars": chars,
+    }))
+}
+
+fn validate(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let mut issues: Vec<String> = Vec::new();
+    if package.title.is_empty() {
+        issues.push("文档标题为空".into());
+    }
+    if package.document.get("content").and_then(Value::as_array).is_none() {
+        issues.push("document.json 缺少 content 数组".into());
+    }
+    match &package.page {
+        Some(page) => {
+            let width = page.get("widthMm").and_then(Value::as_f64).unwrap_or(0.0);
+            let height = page.get("heightMm").and_then(Value::as_f64).unwrap_or(0.0);
+            if !(100.0..=500.0).contains(&width) || !(100.0..=500.0).contains(&height) {
+                issues.push(format!("纸张尺寸异常：{width} × {height} mm"));
+            }
+        }
+        None => issues.push("缺少 page.json，打开时会回落到 A4".into()),
+    }
+    Ok(json!({
+        "ok": issues.is_empty(),
+        "issues": issues,
+        "title": package.title,
+        "path": package.path.to_string_lossy(),
+    }))
+}
+
+fn count_words(text: &str) -> (usize, usize) {
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    let mut in_word = false;
+    for character in text.chars() {
+        let code = character as u32;
+        let is_cjk = (0x3400..=0x4dbf).contains(&code)
+            || (0x4e00..=0x9fff).contains(&code)
+            || (0xf900..=0xfaff).contains(&code);
+        let is_latin = character.is_ascii_alphanumeric() || character == '\'' || character == '-';
+        if is_cjk {
+            cjk += 1;
+            in_word = false;
+        } else if is_latin {
+            if !in_word {
+                latin += 1;
+                in_word = true;
+            }
+        } else {
+            in_word = false;
+        }
+    }
+    let chars = text.chars().filter(|value| !value.is_whitespace()).count();
+    (cjk + latin, chars)
+}
+
+fn count_nodes(value: &Value, kind: &str) -> usize {
+    match value {
+        Value::Object(map) => {
+            let own = usize::from(map.get("type").and_then(Value::as_str) == Some(kind));
+            let children = map
+                .get("content")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().map(|item| count_nodes(item, kind)).sum::<usize>())
+                .unwrap_or(0);
+            own + children
+        }
+        Value::Array(items) => items.iter().map(|item| count_nodes(item, kind)).sum(),
+        _ => 0,
+    }
+}
+
+fn tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "penna_info",
+            "description": "读取 .penna 目录包的基本信息：标题、字数、字符数、段落数与字节数。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_read_text",
+            "description": "读取 .penna 正文纯文本，可限制返回字符数；用于摘要、检索与校对。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" },
+                    "limit": { "type": "integer", "description": "最多返回字符数，默认 20000" }
+                },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_word_count",
+            "description": "统计 .penna 的字数与不计空格的字符数（中文按字、英文按词）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_validate_package",
+            "description": "校验 .penna 目录包结构：document.json、page.json、纸张尺寸与 content 数组。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "required": ["path"]
+            }
+        }),
+    ]
+}
