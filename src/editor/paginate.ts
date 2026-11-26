@@ -8,7 +8,7 @@ const lastSignatures = new WeakMap<Editor, string>();
 
 export function paginate(editor: Editor, metrics: PageMetrics) {
   const root = editor.view.dom;
-  if (!root || !root.clientWidth) return { pages: 1, gaps: [] as PageGap[] };
+  if (!root || !root.clientWidth) return { pages: 1, gaps: [] as PageGap[], blockPages: [] as number[] };
 
   const clone = root.cloneNode(true) as HTMLElement;
   clone.querySelectorAll(".page-gap").forEach((node) => {
@@ -34,6 +34,7 @@ export function paginate(editor: Editor, metrics: PageMetrics) {
     const base = clone.getBoundingClientRect().top;
     const blocks = Array.from(clone.children).filter((node) => node.tagName !== "BR");
     const gaps: PageGap[] = [];
+    const blockPages: number[] = [];
     let cursor = 0;
     let previousBottom = 0;
     let page = 1;
@@ -55,6 +56,7 @@ export function paginate(editor: Editor, metrics: PageMetrics) {
       } else {
         cursor += gapTop + height;
       }
+      blockPages[index] = page;
       previousBottom = rect.bottom - base;
     });
 
@@ -63,7 +65,7 @@ export function paginate(editor: Editor, metrics: PageMetrics) {
       lastSignatures.set(editor, signature);
       setPageGaps(editor, gaps);
     }
-    return { pages: Math.max(1, page), gaps };
+    return { pages: Math.max(1, page), gaps, blockPages };
   } finally {
     clone.remove();
   }

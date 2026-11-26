@@ -1,0 +1,11 @@
+        Info Looking up installed tauri packages to check mismatched versions...
+     Running beforeBuildCommand `npm run build`
+   Compiling penna v0.3.0 (D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri)
+    Finished `release` profile [optimized] target(s) in 4m 32s
+       Built application at: D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\penna.exe
+        Info Patching D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\penna.exe with bundle type information: nsis
+        Info Target: x64
+     Running makensis to produce D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_0.3.0_x64-setup.exe
+    Finished 1 bundle at:
+        D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_0.3.0_x64-setup.exe (1.30 MiB)
+

@@ -1,5 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 
+export type PageNumberAlign = "left" | "center" | "right";
+
 export type PageSettings = {
   paper: string;
   widthMm: number;
@@ -10,7 +12,19 @@ export type PageSettings = {
   marginRightMm: number;
   header: string;
   footer: string;
+  pageNumberAlign: PageNumberAlign;
+  showPageNumber: boolean;
+  showRuler: boolean;
 };
+
+export type PaperPreset = { name: string; widthMm: number; heightMm: number };
+
+export const PAPER_PRESETS: PaperPreset[] = [
+  { name: "A4", widthMm: 210, heightMm: 297 },
+  { name: "A5", widthMm: 148, heightMm: 210 },
+  { name: "B5", widthMm: 176, heightMm: 250 },
+  { name: "Letter", widthMm: 215.9, heightMm: 279.4 },
+];
 
 export type DocumentPackage = {
   document: JSONContent;
@@ -36,6 +50,9 @@ export const A4_PAGE: PageSettings = {
   marginRightMm: 25,
   header: "",
   footer: "第 {page} 页 / 共 {pages} 页",
+  pageNumberAlign: "center",
+  showPageNumber: true,
+  showRuler: true,
 };
 
 export const EMPTY_DOCUMENT: JSONContent = {

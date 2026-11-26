@@ -29,7 +29,8 @@ type IconName =
   | "palette"
   | "highlight"
   | "link"
-  | "eraser";
+  | "eraser"
+  | "toc";
 
 const paths: Record<IconName, ReactNode> = {
   plus: (
@@ -196,6 +197,13 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M8 17.5l-3-3a2 2 0 0 1 0-2.8l6.2-6.2a2 2 0 0 1 2.8 0l3 3a2 2 0 0 1 0 2.8l-6.2 6.2H8z" />
       <path d="M9 9l6 6M5 20.5h14" />
+    </>
+  ),
+  toc: (
+    <>
+      <path d="M5 6.5h6M5 12h9M5 17.5h6" />
+      <path d="M15.5 5.5h2v13" />
+      <path d="M14 18.5h5" />
     </>
   ),
 };

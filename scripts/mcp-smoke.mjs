@@ -55,17 +55,17 @@ const log = (line) => {
 const initialized = await rpc("initialize", {
   protocolVersion: "2025-06-18",
   capabilities: {},
-  clientInfo: { name: "penna-e2e", version: "0.2.0" },
+  clientInfo: { name: "penna-e2e", version: "0.4.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "0.2.0");
+assert.equal(initialized.result?.serverInfo?.version, "0.4.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
 
 const catalog = await rpc("tools/list", {});
 const names = catalog.result.tools.map((tool) => tool.name);
-assert.deepEqual(names.sort(), ["penna_info", "penna_read_text", "penna_validate_package", "penna_word_count"]);
+assert.deepEqual(names.sort(), ["penna_docx_export", "penna_docx_import", "penna_info", "penna_read_text", "penna_validate_package", "penna_word_count"]);
 for (const tool of catalog.result.tools) {
   assert.equal(tool.inputSchema.type, "object");
   assert.ok(tool.inputSchema.required.includes("path"));
@@ -108,6 +108,21 @@ assert.equal(validation.ok, true);
 assert.deepEqual(validation.issues, []);
 log(`penna_validate_package OK · ${validation.title} · issues=0`);
 
+const docxSample = process.env.PENNA_DOCX || path.join(review, "M3-M1-export.docx");
+assert.ok(fs.existsSync(docxSample), `缺少 ${docxSample}`);
+const imported = await call("penna_docx_import", { path: docxSample });
+assert.equal(imported.title, "M3-M1-export");
+assert.ok(imported.text.includes("M1 能写"));
+assert.ok(imported.document.content.length > 0);
+assert.deepEqual(imported.warnings, []);
+log(`penna_docx_import OK · ${imported.title} · ${imported.text.length} 字符 · warnings=0`);
+
+const exported = await call("penna_docx_export", { path: sample, output: path.join(review, "mcp-export.docx") });
+assert.ok(exported.bytes > 5000);
+assert.equal(exported.warnings.length, 4);
+assert.ok(fs.existsSync(exported.path));
+log(`penna_docx_export OK · ${exported.bytes} B · warnings=${exported.warnings.length}`);
+
 const bad = await rpc("tools/call", { name: "penna_info", arguments: { path: "relative.penna" } });
 assert.equal(bad.result?.isError, true);
 assert.match(bad.result.content[0].text, /绝对路径/);
@@ -123,6 +138,7 @@ assert.ok(stderr.some((line) => line.includes("stdio server ready")));
 assert.ok(stderr.some((line) => line.includes("bye")));
 fs.writeFileSync(path.join(review, "mcp-test.txt"), `${lines.join("\n")}\n`, "utf8");
 console.log("\nPENNA MCP CHECKS PASSED");
+
 
 
 

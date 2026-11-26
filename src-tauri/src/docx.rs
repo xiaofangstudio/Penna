@@ -1,0 +1,1028 @@
+use base64::Engine;
+use roxmltree::{Document, Node};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Degradation {
+    kind: String,
+    count: usize,
+    detail: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxImportPayload {
+    document: Value,
+    page: Option<Value>,
+    title: String,
+    text: String,
+    warnings: Vec<Degradation>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxExportResult {
+    path: String,
+    bytes: u64,
+    warnings: Vec<Degradation>,
+}
+
+#[derive(Clone)]
+struct Relationship {
+    target: String,
+    external: bool,
+}
+
+#[derive(Default)]
+struct Ctx {
+    body: String,
+    rels: Vec<String>,
+    media: Vec<(String, Vec<u8>)>,
+    warnings: Vec<Degradation>,
+    next_rel: u32,
+    next_image: u32,
+}
+
+impl Ctx {
+    fn warn(&mut self, kind: &str, detail: &str) {
+        if let Some(item) = self.warnings.iter_mut().find(|item| item.kind == kind) {
+            item.count += 1;
+            return;
+        }
+        self.warnings.push(Degradation {
+            kind: kind.into(),
+            count: 1,
+            detail: detail.into(),
+        });
+    }
+}
+
+pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
+    let raw = PathBuf::from(path);
+    if !raw.is_absolute() {
+        return Err("路径必须是本机绝对路径".into());
+    }
+    if !raw.is_file() {
+        return Err("docx 文件不存在".into());
+    }
+    if raw.extension().and_then(|value| value.to_str()).map(|value| value.eq_ignore_ascii_case("docx")) != Some(true) {
+        return Err("请选择 .docx 文件".into());
+    }
+    let title = raw
+        .file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "未命名文档".into());
+
+    let mut zip = ZipArchive::new(File::open(&raw).map_err(|e| format!("打开 docx 失败：{e}"))?)
+        .map_err(|e| format!("docx 不是合法 zip：{e}"))?;
+    let document_xml = read_entry(&mut zip, "word/document.xml")?;
+    let rels_xml = read_entry(&mut zip, "word/_rels/document.xml.rels").unwrap_or_default();
+    let rels = parse_relationships(&rels_xml);
+    let media = load_media(&mut zip, &rels);
+
+    let parsed = Document::parse(&document_xml).map_err(|e| format!("document.xml 解析失败：{e}"))?;
+    let body = parsed
+        .root_element()
+        .children()
+        .find(|node| node.has_tag_name((W_NS, "body")))
+        .ok_or_else(|| "document.xml 缺少 body".to_string())?;
+
+    let mut blocks = Vec::new();
+    let mut page_value = None;
+    let mut warnings = scan_degradations(&document_xml);
+    for child in body.children().filter(Node::is_element) {
+        if child.has_tag_name((W_NS, "p")) {
+            if let Some(node) = parse_paragraph(child, &rels, &media, &mut warnings) {
+                blocks.push(node);
+            }
+        } else if child.has_tag_name((W_NS, "tbl")) {
+            blocks.push(parse_table(child, &rels, &media, &mut warnings));
+        } else if child.has_tag_name((W_NS, "sectPr")) {
+            page_value = Some(parse_page(child, &rels, &mut zip));
+        }
+    }
+
+    if let Some(sect) = body.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, "sectPr"))) {
+        page_value = Some(parse_page(sect, &rels, &mut zip));
+    }
+
+    let document = json!({ "type": "doc", "content": blocks });
+    let text = crate::extract_text(&document);
+    Ok(DocxImportPayload {
+        document,
+        page: page_value,
+        title,
+        text,
+        warnings,
+    })
+}
+
+fn read_entry(zip: &mut ZipArchive<File>, name: &str) -> Result<String, String> {
+    let mut file = zip.by_name(name).map_err(|e| format!("docx 缺少 {name}：{e}"))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| format!("读取 {name} 失败：{e}"))?;
+    String::from_utf8(bytes).map_err(|e| format!("{name} 不是 UTF-8：{e}"))
+}
+
+fn parse_relationships(xml: &str) -> HashMap<String, Relationship> {
+    let mut map = HashMap::new();
+    if xml.trim().is_empty() {
+        return map;
+    }
+    if let Ok(doc) = Document::parse(xml) {
+        for node in doc.descendants().filter(|node| node.has_tag_name((REL_NS, "Relationship"))) {
+            let id = node.attribute("Id").unwrap_or_default().to_string();
+            let target = node.attribute("Target").unwrap_or_default().to_string();
+            let external = node.attribute("TargetMode").map(|value| value.eq_ignore_ascii_case("External")).unwrap_or(false);
+            if !id.is_empty() {
+                map.insert(id, Relationship { target, external });
+            }
+        }
+    }
+    map
+}
+
+fn normalize_zip_path(target: &str) -> String {
+    let normalized = target.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => {
+                parts.pop();
+            }
+            value => parts.push(value),
+        }
+    }
+    parts.join("/")
+}
+
+fn rel_zip_path(target: &str, base: &str) -> String {
+    if target.starts_with('/') {
+        return target.trim_start_matches('/').to_string();
+    }
+    normalize_zip_path(&format!("{base}/{target}"))
+}
+
+fn load_media(zip: &mut ZipArchive<File>, rels: &HashMap<String, Relationship>) -> HashMap<String, Vec<u8>> {
+    let mut map = HashMap::new();
+    for rel in rels.values() {
+        if rel.external {
+            continue;
+        }
+        let target = rel_zip_path(&rel.target, "word");
+        if !target.starts_with("word/media/") {
+            continue;
+        }
+        if let Ok(mut file) = zip.by_name(&target) {
+            let mut bytes = Vec::new();
+            if file.read_to_end(&mut bytes).is_ok() {
+                map.insert(target, bytes);
+            }
+        }
+    }
+    map
+}
+
+fn val<'a, 'input>(node: Node<'a, 'input>) -> Option<&'a str> {
+    node.attribute((W_NS, "val"))
+}
+
+fn find_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+    node.children().filter(Node::is_element).find(|child| child.has_tag_name((W_NS, name)))
+}
+
+fn paragraph_marks(run: Node) -> Vec<Value> {
+    let mut marks = Vec::new();
+    if let Some(props) = find_child(run, "rPr") {
+        if props.children().any(|node| node.has_tag_name((W_NS, "b")) && !flag_off(node)) {
+            marks.push(json!({ "type": "bold" }));
+        }
+        if props.children().any(|node| node.has_tag_name((W_NS, "i")) && !flag_off(node)) {
+            marks.push(json!({ "type": "italic" }));
+        }
+        if let Some(underline) = find_child(props, "u") {
+            if val(underline).map(|value| value != "none").unwrap_or(true) {
+                marks.push(json!({ "type": "underline" }));
+            }
+        }
+        if props.children().any(|node| node.has_tag_name((W_NS, "strike")) && !flag_off(node)) {
+            marks.push(json!({ "type": "strike" }));
+        }
+        let color = find_child(props, "color").and_then(val).map(|value| format!("#{value}"));
+        let size = find_child(props, "sz").and_then(val).and_then(|value| value.parse::<f32>().ok()).map(|half| format!("{}pt", half / 2.0));
+        let font = find_child(props, "rFonts")
+            .and_then(|node| node.attribute((W_NS, "eastAsia")).or_else(|| node.attribute((W_NS, "ascii"))))
+            .map(|value| value.to_string());
+        if color.is_some() || size.is_some() || font.is_some() {
+            marks.push(json!({
+                "type": "textStyle",
+                "attrs": {
+                    "color": color,
+                    "fontFamily": font,
+                    "fontSize": size
+                }
+            }));
+        }
+    }
+    marks
+}
+
+fn flag_off(node: Node) -> bool {
+    matches!(val(node), Some("0") | Some("false") | Some("off"))
+}
+
+fn text_value(text: &str, marks: &[Value]) -> Value {
+    let mut map = Map::new();
+    map.insert("type".into(), Value::String("text".into()));
+    map.insert("text".into(), Value::String(text.into()));
+    if !marks.is_empty() {
+        map.insert("marks".into(), Value::Array(marks.to_vec()));
+    }
+    Value::Object(map)
+}
+
+fn parse_run(run: Node, rels: &HashMap<String, Relationship>, media: &HashMap<String, Vec<u8>>, warnings: &mut Vec<Degradation>) -> Vec<Value> {
+    let marks = paragraph_marks(run);
+    let mut nodes = Vec::new();
+    let mut buffer = String::new();
+    for child in run.children().filter(Node::is_element) {
+        if child.has_tag_name((W_NS, "t")) {
+            buffer.push_str(child.text().unwrap_or_default());
+        } else if child.has_tag_name((W_NS, "tab")) {
+            buffer.push('\t');
+        } else if child.has_tag_name((W_NS, "br")) || child.has_tag_name((W_NS, "cr")) {
+            if !buffer.is_empty() {
+                nodes.push(text_value(&buffer, &marks));
+                buffer.clear();
+            }
+            nodes.push(json!({ "type": "hardBreak" }));
+        } else if child.has_tag_name((W_NS, "drawing")) {
+            if !buffer.is_empty() {
+                nodes.push(text_value(&buffer, &marks));
+                buffer.clear();
+            }
+            if let Some(image) = parse_image(child, rels, media, warnings) {
+                nodes.push(image);
+            }
+        }
+    }
+    if !buffer.is_empty() {
+        nodes.push(text_value(&buffer, &marks));
+    }
+    nodes
+}
+
+fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap<String, Vec<u8>>, warnings: &mut Vec<Degradation>) -> Option<Value> {
+    let blip = node.descendants().find(|child| child.has_tag_name((A_NS, "blip")))?;
+    if node.descendants().any(|child| child.has_tag_name((A_NS, "chart")) || child.has_tag_name(("http://schemas.openxmlformats.org/drawingml/2006/chart", "chart"))) {
+        warnings.push(Degradation { kind: "图表".into(), count: 1, detail: "docx 内嵌图表按图片读取，数据不可编辑".into() });
+    }
+    let embed = blip.attribute((R_NS, "embed"))?;
+    let rel = rels.get(embed)?;
+    if rel.external {
+        return None;
+    }
+    let target = rel_zip_path(&rel.target, "word");
+    let bytes = media.get(&target)?;
+    let mime = match Path::new(&target).extension().and_then(|value| value.to_str()).map(|value| value.to_ascii_lowercase()).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        _ => {
+            warnings.push(Degradation { kind: "图片格式".into(), count: 1, detail: format!("{target} 不是 PNG/JPEG/GIF，未导入") });
+            return None;
+        }
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut width = 520.0f64;
+    let mut height = 300.0f64;
+    if let Some(extent) = node.descendants().find(|child| child.has_tag_name((WP_NS, "extent"))) {
+        if let Some(cx) = extent.attribute("cx").and_then(|value| value.parse::<f64>().ok()) {
+            width = (cx / 9525.0).round().max(1.0);
+        }
+        if let Some(cy) = extent.attribute("cy").and_then(|value| value.parse::<f64>().ok()) {
+            height = (cy / 9525.0).round().max(1.0);
+        }
+    }
+    Some(json!({
+        "type": "image",
+        "attrs": {
+            "src": format!("data:{mime};base64,{encoded}"),
+            "alt": null,
+            "title": null,
+            "width": width,
+            "height": height
+        }
+    }))
+}
+
+fn heading_level(paragraph: Node) -> Option<u8> {
+    let props = find_child(paragraph, "pPr")?;
+    let style = find_child(props, "pStyle").and_then(val)?;
+    let lower = style.to_ascii_lowercase();
+    if lower == "title" {
+        return Some(1);
+    }
+    let digits: String = lower.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    let level = digits.parse::<u8>().ok()?;
+    if (1..=6).contains(&level) && (lower.contains("heading") || lower.contains("标题")) {
+        Some(level)
+    } else {
+        None
+    }
+}
+
+fn paragraph_align(paragraph: Node) -> Option<String> {
+    let props = find_child(paragraph, "pPr")?;
+    let align = find_child(props, "jc").and_then(val)?;
+    Some(match align {
+        "center" => "center",
+        "right" | "end" => "right",
+        "both" | "justify" => "justify",
+        _ => "left",
+    }
+    .into())
+}
+
+fn parse_paragraph(
+    paragraph: Node,
+    rels: &HashMap<String, Relationship>,
+    media: &HashMap<String, Vec<u8>>,
+    warnings: &mut Vec<Degradation>,
+) -> Option<Value> {
+    let mut content = Vec::new();
+    for child in paragraph.children().filter(Node::is_element) {
+        if child.has_tag_name((W_NS, "r")) {
+            content.extend(parse_run(child, rels, media, warnings));
+        } else if child.has_tag_name((W_NS, "hyperlink")) || child.has_tag_name((W_NS, "smartTag")) {
+            if child.has_tag_name((W_NS, "hyperlink")) {
+                warnings.push(Degradation { kind: "超链接".into(), count: 1, detail: "超链接文字保留，链接地址未写入".into() });
+            }
+            for run in child.children().filter(|node| node.has_tag_name((W_NS, "r"))) {
+                content.extend(parse_run(run, rels, media, warnings));
+            }
+        } else if child.has_tag_name((W_NS, "drawing")) {
+            if let Some(image) = parse_image(child, rels, media, warnings) {
+                content.push(image);
+            }
+        }
+    }
+    let mut attrs = Map::new();
+    if let Some(level) = heading_level(paragraph) {
+        attrs.insert("level".into(), json!(level));
+        attrs.insert("textAlign".into(), json!(paragraph_align(paragraph)));
+        return Some(json!({ "type": "heading", "attrs": attrs, "content": content }));
+    }
+    attrs.insert("textAlign".into(), json!(paragraph_align(paragraph)));
+    Some(json!({ "type": "paragraph", "attrs": attrs, "content": content }))
+}
+
+fn parse_table(
+    table: Node,
+    rels: &HashMap<String, Relationship>,
+    media: &HashMap<String, Vec<u8>>,
+    warnings: &mut Vec<Degradation>,
+) -> Value {
+    let mut rows = Vec::new();
+    for row in table.children().filter(|node| node.has_tag_name((W_NS, "tr"))) {
+        if row.descendants().any(|node| node.has_tag_name((W_NS, "tbl"))) {
+            warnings.push(Degradation { kind: "嵌套表格".into(), count: 1, detail: "嵌套表格压平为单元格文字".into() });
+        }
+        let mut cells = Vec::new();
+        for cell in row.children().filter(|node| node.has_tag_name((W_NS, "tc"))) {
+            let mut content = Vec::new();
+            for child in cell.children().filter(Node::is_element) {
+                if child.has_tag_name((W_NS, "p")) {
+                    if let Some(node) = parse_paragraph(child, rels, media, warnings) {
+                        content.push(node);
+                    }
+                } else if child.has_tag_name((W_NS, "tbl")) {
+                    let text = cell.descendants().filter(|node| node.has_tag_name((W_NS, "t"))).filter_map(|node| node.text()).collect::<Vec<_>>().join(" ");
+                    content.push(json!({ "type": "paragraph", "content": [text_value(&text, &[])] }));
+                }
+            }
+            if content.is_empty() {
+                content.push(json!({ "type": "paragraph" }));
+            }
+            let colspan = find_child(cell, "tcPr").and_then(|props| find_child(props, "gridSpan")).and_then(val).and_then(|value| value.parse::<u32>().ok()).unwrap_or(1);
+            if find_child(cell, "tcPr").and_then(|props| find_child(props, "vMerge")).is_some() {
+                warnings.push(Degradation { kind: "合并单元格".into(), count: 1, detail: "纵向合并按普通单元格导入".into() });
+            }
+            cells.push(json!({
+                "type": "tableCell",
+                "attrs": { "colspan": colspan, "rowspan": 1, "colwidth": null },
+                "content": content
+            }));
+        }
+        rows.push(json!({ "type": "tableRow", "content": cells }));
+    }
+    json!({ "type": "table", "content": rows })
+}
+
+fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Value {
+    let mut width = 210.0;
+    let mut height = 297.0;
+    let mut top = 25.4;
+    let mut right = 25.4;
+    let mut bottom = 25.4;
+    let mut left = 25.4;
+    if let Some(size) = find_child(sect, "pgSz") {
+        if let Some(value) = size.attribute((W_NS, "w")).and_then(|value| value.parse::<f64>().ok()) {
+            width = (value / 1440.0 * 25.4).round();
+        }
+        if let Some(value) = size.attribute((W_NS, "h")).and_then(|value| value.parse::<f64>().ok()) {
+            height = (value / 1440.0 * 25.4).round();
+        }
+    }
+    if let Some(margin) = find_child(sect, "pgMar") {
+        for (key, value) in [("top", &mut top), ("right", &mut right), ("bottom", &mut bottom), ("left", &mut left)] {
+            if let Some(raw) = margin.attribute((W_NS, key)).and_then(|item| item.parse::<f64>().ok()) {
+                *value = (raw / 1440.0 * 25.4).round();
+            }
+        }
+    }
+    let paper = if (width - 210.0).abs() < 3.0 && (height - 297.0).abs() < 3.0 {
+        "A4"
+    } else if (width - 148.0).abs() < 3.0 && (height - 210.0).abs() < 3.0 {
+        "A5"
+    } else if (width - 176.0).abs() < 3.0 && (height - 250.0).abs() < 3.0 {
+        "B5"
+    } else if (width - 216.0).abs() < 4.0 && (height - 279.0).abs() < 4.0 {
+        "Letter"
+    } else {
+        "Custom"
+    };
+    let header = read_part_text(sect, "headerReference", rels, zip);
+    let footer = read_part_text(sect, "footerReference", rels, zip);
+    json!({
+        "paper": paper,
+        "widthMm": width,
+        "heightMm": height,
+        "marginTop": top,
+        "marginRight": right,
+        "marginBottom": bottom,
+        "marginLeft": left,
+        "header": header,
+        "footer": footer
+    })
+}
+
+fn read_part_text(sect: Node, tag: &str, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Option<String> {
+    let reference = sect.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, tag)))?;
+    let id = reference.attribute((R_NS, "id"))?;
+    let rel = rels.get(id)?;
+    if rel.external {
+        return None;
+    }
+    let path = rel_zip_path(&rel.target, "word");
+    let xml = read_entry(zip, &path).ok()?;
+    let text = text_from_xml(&xml);
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn text_from_xml(xml: &str) -> String {
+    let Ok(doc) = Document::parse(xml) else {
+        return String::new();
+    };
+    let mut text = String::new();
+    for node in doc.descendants() {
+        if node.has_tag_name((W_NS, "t")) {
+            text.push_str(node.text().unwrap_or_default());
+        }
+    }
+    text.trim().to_string()
+}
+
+fn count_tag(xml: &str, tag: &str) -> usize {
+    xml.matches(&format!("<{tag}>")).count()
+        + xml.matches(&format!("<{tag} ")).count()
+        + xml.matches(&format!("<{tag}/>")).count()
+}
+
+fn scan_degradations(xml: &str) -> Vec<Degradation> {
+    let rules = [
+        ("SmartArt / 艺术字", "mc:AlternateContent", "兼容图形按普通段落导入，图形版式与文字效果丢失"),
+        ("文本框", "w:txbxContent", "文本框内文字保留，框体位置与版式丢失"),
+        ("公式", "m:oMath", "公式按纯文本读取，公式对象不可编辑"),
+        ("修订记录", "w:ins", "修订按最终文本导入，修订痕迹与作者信息丢失"),
+        ("修订记录", "w:del", "删除修订按最终文本导入，改动历史丢失"),
+        ("OLE 对象", "w:object", "嵌入对象未导入，只保留周围文字"),
+        ("批注", "w:commentReference", "批注标记未导入，批注正文丢失"),
+        ("域代码", "w:fldSimple", "域结果按当前文本读取，域公式丢失"),
+        ("图表", "c:chart", "图表按静态内容读取，数据不可编辑"),
+    ];
+    let mut warnings: Vec<Degradation> = Vec::new();
+    for (kind, needle, detail) in rules {
+        let count = count_tag(xml, needle);
+        if count == 0 {
+            continue;
+        }
+        if let Some(item) = warnings.iter_mut().find(|item| item.kind == kind) {
+            item.count += count;
+        } else {
+            warnings.push(Degradation { kind: kind.into(), count, detail: detail.into() });
+        }
+    }
+    warnings
+}
+
+pub fn export_docx(path: &str, document: &Value, page: &Value) -> Result<DocxExportResult, String> {
+    let target = PathBuf::from(path);
+    if !target.is_absolute() {
+        return Err("保存路径必须是本机绝对路径".into());
+    }
+    if target.extension().and_then(|value| value.to_str()).map(|value| value.eq_ignore_ascii_case("docx")) != Some(true) {
+        return Err("导出文件必须以 .docx 结尾".into());
+    }
+    if let Some(parent) = target.parent() {
+        if !parent.exists() {
+            return Err("保存目录不存在".into());
+        }
+    }
+
+    let mut ctx = Ctx::default();
+    let content = document.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    render_blocks(content, &mut ctx);
+    let body = format!("<w:body>{}{}</w:body>", ctx.body, section_xml(page, true));
+    let document_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"{WP_NS}\" xmlns:a=\"{A_NS}\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{body}</w:document>"
+    );
+    let header = page.get("header").and_then(Value::as_str).unwrap_or("").trim();
+    let footer = page.get("footer").and_then(Value::as_str).unwrap_or("").trim();
+    let show_page = page.get("showPageNumber").and_then(Value::as_bool).unwrap_or(false);
+    let footer_text = if footer.is_empty() && show_page { "第 {page} 页 / 共 {pages} 页" } else { footer };
+    let mut extra = String::new();
+    if !header.is_empty() {
+        extra.push_str("<Relationship Id=\"rIdHeader\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>");
+    }
+    if !footer_text.is_empty() {
+        extra.push_str("<Relationship Id=\"rIdFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>");
+    }
+    let rels_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{REL_NS}\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>{}{}</Relationships>",
+        extra,
+        ctx.rels.join("")
+    );
+    let header_xml = (!header.is_empty()).then(|| format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{}\"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p></w:hdr>",
+        align_value(page.get("pageNumberAlign").and_then(Value::as_str)),
+        esc(header)
+    ));
+    let footer_xml = (!footer_text.is_empty()).then(|| format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:ftr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{}\"/></w:pPr>{}</w:p></w:ftr>",
+        align_value(page.get("pageNumberAlign").and_then(Value::as_str)),
+        footer_runs(footer_text)
+    ));
+
+    let mut zip = ZipWriter::new(File::create(&target).map_err(|e| format!("创建 docx 失败：{e}"))?);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut parts: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &footer_xml.is_some(), &ctx.media).into_bytes()),
+        ("_rels/.rels".into(), root_rels().into_bytes()),
+        ("word/document.xml".into(), document_xml.into_bytes()),
+        ("word/_rels/document.xml.rels".into(), rels_xml.into_bytes()),
+        ("word/styles.xml".into(), styles_xml().into_bytes()),
+        ("docProps/core.xml".into(), core_xml(&document_title(document)).into_bytes()),
+        ("docProps/app.xml".into(), app_xml().into_bytes()),
+    ];
+    for (name, bytes) in ctx.media.drain(..) {
+        parts.push((format!("word/{name}"), bytes));
+    }
+    if let Some(xml) = header_xml {
+        parts.push(("word/header1.xml".into(), xml.into_bytes()));
+    }
+    if let Some(xml) = footer_xml {
+        parts.push(("word/footer1.xml".into(), xml.into_bytes()));
+    }
+    for (name, bytes) in parts {
+        zip.start_file(name, options).map_err(|e| format!("写入 docx 失败：{e}"))?;
+        zip.write_all(&bytes).map_err(|e| format!("写入 docx 失败：{e}"))?;
+    }
+    zip.finish().map_err(|e| format!("收尾 docx 失败：{e}"))?;
+    let bytes = std::fs::metadata(&target).map_err(|e| format!("读取产物失败：{e}"))?.len();
+    Ok(DocxExportResult {
+        path: target.to_string_lossy().to_string(),
+        bytes,
+        warnings: ctx.warnings,
+    })
+}
+
+fn document_title(document: &Value) -> String {
+    crate::extract_text(document).lines().next().unwrap_or("Penna 文档").chars().take(80).collect()
+}
+
+fn align_value(value: Option<&str>) -> &'static str {
+    match value {
+        Some("right") => "right",
+        Some("left") => "left",
+        _ => "center",
+    }
+}
+
+fn footer_runs(template: &str) -> String {
+    let mut runs = String::new();
+    let mut rest = template;
+    while let Some(index) = rest.find('{') {
+        let (before, after) = rest.split_at(index);
+        if !before.is_empty() {
+            runs.push_str(&run_text(before));
+        }
+        let Some(end) = after.find('}') else {
+            runs.push_str(&run_text(after));
+            return runs;
+        };
+        let field = &after[1..end];
+        if field == "page" || field == "pages" {
+            let code = if field == "page" { " PAGE " } else { " NUMPAGES " };
+            runs.push_str(&format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"));
+        } else {
+            runs.push_str(&run_text(&after[..end + 1]));
+        }
+        rest = &after[end + 1..];
+    }
+    if !rest.is_empty() {
+        runs.push_str(&run_text(rest));
+    }
+    runs
+}
+
+fn run_text(text: &str) -> String {
+    format!("<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(text))
+}
+
+fn section_xml(page: &Value, has_rels: bool) -> String {
+    let width = page.get("widthMm").and_then(Value::as_f64).unwrap_or(210.0);
+    let height = page.get("heightMm").and_then(Value::as_f64).unwrap_or(297.0);
+    let top = page.get("marginTop").and_then(Value::as_f64).unwrap_or(25.4);
+    let right = page.get("marginRight").and_then(Value::as_f64).unwrap_or(25.4);
+    let bottom = page.get("marginBottom").and_then(Value::as_f64).unwrap_or(25.4);
+    let left = page.get("marginLeft").and_then(Value::as_f64).unwrap_or(25.4);
+    let twip = |mm: f64| (mm / 25.4 * 1440.0).round() as i64;
+    let orient = if width > height { " w:orient=\"landscape\"" } else { "" };
+    let header = if has_rels && page.get("header").and_then(Value::as_str).map(|value| !value.trim().is_empty()).unwrap_or(false) {
+        "<w:headerReference w:type=\"default\" r:id=\"rIdHeader\"/>"
+    } else {
+        ""
+    };
+    let footer_text = page.get("footer").and_then(Value::as_str).unwrap_or("").trim();
+    let show_page = page.get("showPageNumber").and_then(Value::as_bool).unwrap_or(false);
+    let footer = if has_rels && (!footer_text.is_empty() || show_page) {
+        "<w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/>"
+    } else {
+        ""
+    };
+    format!(
+        "<w:sectPr>{header}{footer}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
+        twip(width),
+        twip(height),
+        twip(top),
+        twip(right),
+        twip(bottom),
+        twip(left)
+    )
+}
+
+fn render_blocks(nodes: &[Value], ctx: &mut Ctx) {
+    for node in nodes {
+        let out = render_block(node, ctx, None, 0);
+        ctx.body.push_str(&out);
+    }
+}
+
+fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) -> String {
+    let kind = node.get("type").and_then(Value::as_str).unwrap_or("paragraph");
+    let out = match kind {        "heading" => {
+            let level = node.get("attrs").and_then(|attrs| attrs.get("level")).and_then(Value::as_u64).unwrap_or(1).clamp(1, 6);
+            render_paragraph(node, ctx, Some(&format!("Heading{level}")), None, indent)
+        }
+        "paragraph" => render_paragraph(node, ctx, None, prefix, indent),
+        "image" => render_image_block(node, ctx),
+        "table" => render_table(node, ctx),
+        "bulletList" => render_list(node, ctx, "• "),
+        "orderedList" => render_ordered_list(node, ctx),
+        "blockquote" => {
+            ctx.warn("引用块", "引用按缩进段落导出，引用样式丢失");
+            let text = crate::extract_text(node);
+            format!("<w:p><w:pPr><w:ind w:left=\"720\"/><w:jc w:val=\"left\"/></w:pPr>{}</w:p>", run_text(&text))
+        }
+        "codeBlock" => {
+            ctx.warn("代码块", "代码块按等宽文本导出，语言标记丢失");
+            let text = crate::extract_text(node);
+            let runs = text.split('\n').map(run_text).collect::<Vec<_>>().join("<w:r><w:br/></w:r>");
+            format!("<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/></w:rPr></w:r>{runs}</w:p>")
+        }
+        "horizontalRule" => "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"999999\"/></w:pBdr></w:pPr></w:p>".into(),
+        "toc" => {
+            ctx.warn("目录", "目录导出为占位段，需在 Word 中重新插入目录域");
+            "<w:p><w:r><w:t>（目录：导出后请在 Word 中更新目录）</w:t></w:r></w:p>".into()
+        }
+        "hardBreak" => "<w:p><w:r><w:br/></w:r></w:p>".into(),
+        _ => {
+            ctx.warn("未支持节点", &format!("{kind} 节点按纯文本导出"));
+            let text = crate::extract_text(node);
+            format!("<w:p>{}</w:p>", run_text(&text))
+        }
+    };
+    out
+}
+
+fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Option<&str>, indent: i32) -> String {
+    let align = node.get("attrs").and_then(|attrs| attrs.get("textAlign")).and_then(Value::as_str);
+    let mut props = String::new();
+    if let Some(style) = style {
+        props.push_str(&format!("<w:pStyle w:val=\"{style}\"/>"));
+    }
+    if let Some(align) = align {
+        props.push_str(&format!("<w:jc w:val=\"{}\"/>", match align { "center" => "center", "right" => "right", "justify" => "both", _ => "left" }));
+    }
+    if indent > 0 {
+        props.push_str(&format!("<w:ind w:left=\"{indent}\"/>"));
+    }
+    let ppr = if props.is_empty() { String::new() } else { format!("<w:pPr>{props}</w:pPr>") };
+    let prefix_run = prefix.map(run_text).unwrap_or_default();
+    let content = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    let runs = render_inline(content, ctx);
+    format!("<w:p>{ppr}{prefix_run}{runs}</w:p>")
+}
+
+fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
+    let mut runs = String::new();
+    for node in nodes {
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("text");
+        if kind == "text" {
+            let text = node.get("text").and_then(Value::as_str).unwrap_or("");
+            let marks = node.get("marks").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+            runs.push_str(&run_with_marks(text, marks, ctx));
+        } else if kind == "hardBreak" {
+            runs.push_str("<w:r><w:br/></w:r>");
+        } else if kind == "image" {
+            runs.push_str(&render_image(node, ctx));
+        }
+    }
+    runs
+}
+
+fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
+    let mut props = String::new();
+    for mark in marks {
+        match mark.get("type").and_then(Value::as_str).unwrap_or("") {
+            "bold" => props.push_str("<w:b/>"),
+            "italic" => props.push_str("<w:i/>"),
+            "strike" => props.push_str("<w:strike/>"),
+            "underline" => props.push_str("<w:u w:val=\"single\"/>"),
+            "code" => props.push_str("<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/>"),
+            "highlight" => props.push_str("<w:highlight w:val=\"yellow\"/>"),
+            "link" => ctx.warn("超链接", "超链接文字保留，链接地址未写入"),
+            "textStyle" => {
+                if let Some(attrs) = mark.get("attrs") {
+                    if let Some(color) = attrs.get("color").and_then(Value::as_str) {
+                        props.push_str(&format!("<w:color w:val=\"{}\"/>", color.trim_start_matches('#')));
+                    }
+                    if let Some(font) = attrs.get("fontFamily").and_then(Value::as_str) {
+                        props.push_str(&format!("<w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\" w:eastAsia=\"{}\"/>", esc(font), esc(font), esc(font)));
+                    }
+                    if let Some(size) = attrs.get("fontSize").and_then(Value::as_str) {
+                        let points = size.trim_end_matches("px").trim_end_matches("pt").parse::<f32>().unwrap_or(12.0);
+                        props.push_str(&format!("<w:sz w:val=\"{}\"/>", (points * 2.0).round() as i32));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let rpr = if props.is_empty() { String::new() } else { format!("<w:rPr>{props}</w:rPr>") };
+    let mut out = String::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push_str("<w:r><w:br/></w:r>");
+        }
+        out.push_str(&format!("<w:r>{rpr}<w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(line)));
+    }
+    out
+}
+
+fn render_image_block(node: &Value, ctx: &mut Ctx) -> String {
+    format!("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>{}</w:p>", render_image(node, ctx))
+}
+
+fn render_image(node: &Value, ctx: &mut Ctx) -> String {
+    let attrs = node.get("attrs").unwrap_or(&Value::Null);
+    let src = attrs.get("src").and_then(Value::as_str).unwrap_or("");
+    let Some(rest) = src.strip_prefix("data:") else {
+        ctx.warn("外部图片", "非 data URL 图片未嵌入 docx");
+        return String::new();
+    };
+    let Some((meta, data)) = rest.split_once(',') else {
+        return String::new();
+    };
+    let mime = meta.split(';').next().unwrap_or("image/png");
+    let extension = match mime {
+        "image/jpeg" => "jpeg",
+        "image/gif" => "gif",
+        "image/png" => "png",
+        _ => "png",
+    };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
+        ctx.warn("图片解码", "图片 base64 解码失败，已跳过");
+        return String::new();
+    };
+    let width = attrs.get("width").and_then(Value::as_f64).unwrap_or(520.0).max(8.0);
+    let height = attrs.get("height").and_then(Value::as_f64).unwrap_or(300.0).max(8.0);
+    ctx.next_image += 1;
+    ctx.next_rel += 1;
+    let name = format!("image{}.{}", ctx.next_image, extension);
+    let rel_id = format!("rIdImg{}", ctx.next_rel);
+    ctx.media.push((format!("media/{name}"), bytes));
+    ctx.rels.push(format!(
+        "<Relationship Id=\"{rel_id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{name}\"/>"
+    ));
+    let cx = (width * 9525.0).round() as i64;
+    let cy = (height * 9525.0).round() as i64;
+    let id = ctx.next_image;
+    format!(
+        "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rel_id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+    )
+}
+
+fn render_table(node: &Value, ctx: &mut Ctx) -> String {
+    let rows = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    let max_cells = rows.iter().map(|row| row.get("content").and_then(Value::as_array).map(|cells| cells.len()).unwrap_or(0)).max().unwrap_or(1).max(1);
+    let mut grid = String::new();
+    for _ in 0..max_cells {
+        grid.push_str("<w:gridCol w:w=\"1800\"/>");
+    }
+    let mut body = String::new();
+    for row in rows {
+        let mut cells = String::new();
+        for cell in row.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]) {
+            let colspan = cell.get("attrs").and_then(|attrs| attrs.get("colspan")).and_then(Value::as_u64).unwrap_or(1).max(1);
+            if cell.get("attrs").and_then(|attrs| attrs.get("rowspan")).and_then(Value::as_u64).unwrap_or(1) > 1 {
+                ctx.warn("合并单元格", "纵向合并未写入 docx，按普通单元格导出");
+            }
+            let span = if colspan > 1 { format!("<w:gridSpan w:val=\"{colspan}\"/>") } else { String::new() };
+            let width = 1800 * colspan;
+            let content = cell.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+            let mut paragraphs = String::new();
+            for item in content {
+                let kind = item.get("type").and_then(Value::as_str).unwrap_or("paragraph");
+                if kind == "paragraph" || kind == "heading" {
+                    paragraphs.push_str(&render_paragraph(item, ctx, None, None, 0));
+                }
+            }
+            if paragraphs.is_empty() {
+                paragraphs.push_str("<w:p/>");
+            }
+            cells.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/>{span}</w:tcPr>{paragraphs}</w:tc>"));
+        }
+        body.push_str(&format!("<w:tr>{cells}</w:tr>"));
+    }
+    format!("<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/></w:tblBorders></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>")
+}
+
+fn render_list(node: &Value, ctx: &mut Ctx, prefix: &str) -> String {
+    ctx.warn("项目列表", "项目符号以文本前缀导出，Word 列表编号不可续编");
+    let mut out = String::new();
+    for item in node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]) {
+        for (index, child) in item.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]).iter().enumerate() {
+            let kind = child.get("type").and_then(Value::as_str).unwrap_or("paragraph");
+            if kind == "paragraph" {
+                out.push_str(&render_paragraph(child, ctx, None, Some(prefix), 360));
+            } else if kind == "bulletList" || kind == "orderedList" {
+                out.push_str(&render_block(child, ctx, Some(prefix), 720));
+            } else if index == 0 {
+                out.push_str(&render_paragraph(child, ctx, None, Some(prefix), 360));
+            }
+        }
+    }
+    out
+}
+
+fn render_ordered_list(node: &Value, ctx: &mut Ctx) -> String {
+    ctx.warn("编号列表", "编号以文本前缀导出，Word 列表编号不可续编");
+    let mut out = String::new();
+    for (index, item) in node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]).iter().enumerate() {
+        let prefix = format!("{}. ", index + 1);
+        for child in item.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]) {
+            let kind = child.get("type").and_then(Value::as_str).unwrap_or("paragraph");
+            if kind == "paragraph" {
+                out.push_str(&render_paragraph(child, ctx, None, Some(&prefix), 360));
+            } else {
+                out.push_str(&render_block(child, ctx, Some(&prefix), 720));
+            }
+        }
+    }
+    out
+}
+
+fn content_types(header: &bool, footer: &bool, media: &[(String, Vec<u8>)]) -> String {
+    let mut defaults = String::from("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+    let mut has_png = false;
+    let mut has_jpeg = false;
+    let mut has_gif = false;
+    for (name, _) in media {
+        if name.ends_with(".png") { has_png = true; }
+        if name.ends_with(".jpeg") || name.ends_with(".jpg") { has_jpeg = true; }
+        if name.ends_with(".gif") { has_gif = true; }
+    }
+    if has_png { defaults.push_str("<Default Extension=\"png\" ContentType=\"image/png\"/>"); }
+    if has_jpeg { defaults.push_str("<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>"); }
+    if has_gif { defaults.push_str("<Default Extension=\"gif\" ContentType=\"image/gif\"/>"); }
+    let header = if *header { "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>" } else { "" };
+    let footer = if *footer { "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>" } else { "" };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header}{footer}</Types>"
+    )
+}
+
+fn root_rels() -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{REL_NS}\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"docProps/app.xml\"/></Relationships>"
+    )
+}
+
+fn styles_xml() -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W_NS}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"宋体\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"160\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"100\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style></w:styles>"
+    )
+}
+
+fn core_xml(title: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title>{}</dc:title><dc:creator>小方工作室 Penna</dc:creator><cp:lastModifiedBy>Penna</cp:lastModifiedBy></cp:coreProperties>",
+        esc(title)
+    )
+}
+
+fn app_xml() -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"><Application>Penna</Application><AppVersion>{}</AppVersion></Properties>",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn esc(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(label: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        std::env::temp_dir().join(format!("penna-docx-{label}-{stamp}.docx"))
+    }
+
+    #[test]
+    fn exports_and_imports_basic_docx() {
+        let path = temp_path("roundtrip");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "标题" }] },
+                { "type": "paragraph", "content": [{ "type": "text", "text": "正文", "marks": [{ "type": "bold" }] }] },
+                { "type": "table", "content": [
+                    { "type": "tableRow", "content": [
+                        { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "A" }] }] },
+                        { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "B" }] }] }
+                    ] }
+                ] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297, "marginTop": 25, "marginRight": 25, "marginBottom": 25, "marginLeft": 25, "header": "页眉", "footer": "第 {page} 页" });
+        let result = export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        assert!(result.bytes > 1000);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        assert!(imported.text.contains("标题"));
+        assert!(imported.text.contains("正文"));
+        assert_eq!(imported.page.as_ref().and_then(|value| value.get("header")).and_then(Value::as_str), Some("页眉"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reports_unsupported_content() {
+        let warnings = scan_degradations("<w:document><mc:AlternateContent/><w:txbxContent/></w:document>");
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0].count, 1);
+    }
+}

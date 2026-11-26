@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
@@ -16,13 +17,15 @@ import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
 import TableCell from "@tiptap/extension-table-cell";
 import type { PageMetrics, PageSettings } from "../lib/model";
-import { countText, pageMetrics } from "../lib/model";
+import { countText, MM_TO_PX, pageMetrics } from "../lib/model";
 import { PageGaps } from "../editor/PageGaps";
 import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
+import { DocToc, type TocItem } from "../editor/DocToc";
 import { Typography } from "../editor/Typography";
 import { PennaMark } from "./BrandMark";
 import { FormatBar } from "./FormatBar";
+import { PagePanel } from "./PagePanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -32,6 +35,9 @@ export type EditorHandle = {
   setText: (text: string) => void;
   setDocument: (json: JSONContent) => void;
   selectParagraph: (index: number) => boolean;
+  insertToc: () => string;
+  refreshToc: () => string;
+  tocInfo: () => { count: number; items: TocItem[] };
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -45,8 +51,11 @@ type Props = {
   savedAt: number | null;
   focusEnd?: boolean;
   onChange: () => void;
+  onPageChange: (page: PageSettings) => void;
   onSave: () => void;
   onOpen: () => void;
+  onImportDocx: () => void;
+  onExportDocx: () => void;
   onBack: () => void;
 };
 
@@ -97,8 +106,13 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [words, setWords] = useState(0);
   const [chars, setChars] = useState(0);
   const [styleOpen, setStyleOpen] = useState(false);
+  const [pageOpen, setPageOpen] = useState(false);
+  const [docxOpen, setDocxOpen] = useState(false);
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
+  const [tocNotice, setTocNotice] = useState("");
+  const tocSyncRef = useRef(0);
+  const noticeTimer = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const editor = useEditor({
@@ -126,6 +140,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       TableHeader,
       TableCell,
       DocImage.configure({ allowBase64: true, HTMLAttributes: { class: "doc-image" } }),
+      DocToc,
       Placeholder.configure({ placeholder: "从这里开始写……" }),
       PageGaps,
     ],
@@ -135,6 +150,38 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       attributes: {
         class: "penna-prose",
         spellcheck: "false",
+      },
+      handleClick(view, _pos, event) {
+        const target = event.target as HTMLElement | null;
+        const row = target?.closest<HTMLElement>(".doc-toc-row");
+        if (!row) return false;
+        const ordinal = Number(row.dataset.tocOrdinal);
+        if (!Number.isFinite(ordinal)) return false;
+        let headingPos: number | null = null;
+        let count = 0;
+        view.state.doc.descendants((node, pos) => {
+          if (node.type.name !== "heading") return;
+          if (count === ordinal) headingPos = pos;
+          count += 1;
+        });
+        if (headingPos === null) return false;
+        const selection = TextSelection.near(view.state.doc.resolve((headingPos as number) + 1));
+        view.dispatch(view.state.tr.setSelection(selection));
+        view.focus();
+        const scroll = view.dom.closest<HTMLElement>(".paper-scroll");
+        const coords = view.coordsAtPos((headingPos as number) + 1);
+        if (scroll && coords) {
+          const scrollRect = scroll.getBoundingClientRect();
+          const headingTop = coords.top - scrollRect.top + scroll.scrollTop;
+          const cards = [...scroll.querySelectorAll<HTMLElement>(".page-card")];
+          const pageTop = cards.reduce((top, card) => {
+            const cardTop = card.getBoundingClientRect().top - scrollRect.top + scroll.scrollTop;
+            return cardTop <= headingTop + 1 ? Math.max(top, cardTop) : top;
+          }, 0);
+          scroll.scrollTop = Math.max(0, pageTop - 8);
+        }
+        event.preventDefault();
+        return true;
       },
     },
     onUpdate({ editor: current }) {
@@ -151,6 +198,83 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       setTick((value) => value + 1);
     },
   });
+
+  const showTocNotice = (text: string) => {
+    setTocNotice(text);
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setTocNotice(""), 2200);
+  };
+
+  const currentToc = () => {
+    if (!editor) return { count: 0, items: [] as TocItem[] };
+    let count = 0;
+    let items: TocItem[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.type.name !== "docToc") return;
+      count += 1;
+      if (count === 1) items = (node.attrs.items ?? []) as TocItem[];
+    });
+    return { count, items };
+  };
+
+  const makeTocItems = (blockPages: number[], totalPages: number) => {
+    const items: TocItem[] = [];
+    if (!editor) return items;
+    const firstCard = document.querySelector(".page-card")?.getBoundingClientRect();
+    const stride = metrics.pageHeight + PAGE_GAP_PX;
+    const domPages = Array.from(editor.view.dom.querySelectorAll("h1, h2, h3, h4, h5, h6")).map((heading) =>
+      firstCard ? Math.floor((heading.getBoundingClientRect().top - firstCard.top + 2) / stride) + 1 : 0,
+    );
+    let ordinal = 0;
+    editor.state.doc.forEach((node, _offset, index) => {
+      if (node.type.name !== "heading") return;
+      const text = node.textContent.trim();
+      items.push({
+        text: text || "（空标题）",
+        level: Number(node.attrs.level ?? 1),
+        page: domPages[ordinal] || blockPages[index] || totalPages,
+        ordinal,
+      });
+      ordinal += 1;
+    });
+    return items;
+  };
+
+  const syncTocNumbers = (attempt = 0) => {
+    if (!editor || editor.isDestroyed) return;
+    const run = ++tocSyncRef.current;
+    window.setTimeout(() => {
+      if (run !== tocSyncRef.current || !editor || editor.isDestroyed) return;
+      const result = paginate(editor, metrics);
+      setPages(result.pages);
+      const info = currentToc();
+      if (!info.count) return;
+      const next = makeTocItems(result.blockPages, result.pages);
+      if (JSON.stringify(next) === JSON.stringify(info.items)) return;
+      if (attempt >= 5) return;
+      editor.commands.refreshToc(next);
+      window.setTimeout(() => syncTocNumbers(attempt + 1), 90);
+    }, attempt === 0 ? 90 : 0);
+  };
+
+  const handleToc = () => {
+    if (!editor) return;
+    const result = paginate(editor, metrics);
+    const info = currentToc();
+    const items = makeTocItems(result.blockPages, result.pages);
+    if (items.length === 0) {
+      showTocNotice("文档里还没有标题，先设几个标题再插目录。");
+      return;
+    }
+    if (info.count > 0) {
+      editor.commands.refreshToc(items);
+      showTocNotice(`目录页码已更新 · ${items.length} 个标题`);
+    } else {
+      editor.commands.insertToc(items);
+      showTocNotice(`已插入目录 · ${items.length} 个标题`);
+    }
+    syncTocNumbers();
+  };
 
   useImperativeHandle(ref, () => ({
     getJSON: () => (editor ? editor.getJSON() : initialDocument),
@@ -189,6 +313,15 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       editor.chain().focus().setTextSelection({ from, to }).run();
       return true;
     },
+    insertToc: () => {
+      handleToc();
+      return currentToc().count > 0 ? "inserted" : "empty";
+    },
+    refreshToc: () => {
+      syncTocNumbers();
+      return currentToc().count > 0 ? "updated" : "none";
+    },
+    tocInfo: () => currentToc(),
   }));
 
   const repaginate = useCallback(() => {
@@ -206,6 +339,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     setWords(stats.words);
     setChars(stats.chars);
     repaginate();
+    let tocEditTimer: number | undefined;
     const onTransaction = ({ transaction }: { transaction: { docChanged: boolean } }) => {
       if (!transaction.docChanged) return;
       const nextStats = countText(editor.getText());
@@ -213,6 +347,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       setChars(nextStats.chars);
       props.onChange();
       repaginate();
+      if (currentToc().count) {
+        window.clearTimeout(tocEditTimer);
+        tocEditTimer = window.setTimeout(() => syncTocNumbers(), 900);
+      }
     };
     editor.on("transaction", onTransaction);
     const onUpdate = () => repaginate();
@@ -231,11 +369,16 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       observer = new ResizeObserver(repaginate);
       observer.observe(scroll);
     }
+    const tocTimer = window.setTimeout(() => {
+      if (currentToc().count) syncTocNumbers();
+    }, 500);
     return () => {
       editor.off("transaction", onTransaction);
       editor.off("update", onUpdate);
       editor.off("selectionUpdate", onUpdate);
       observer?.disconnect();
+      window.clearTimeout(tocTimer);
+      window.clearTimeout(tocEditTimer);
       cancelAnimationFrame(rafRef.current);
     };
   }, [editor, repaginate, focusEnd]);
@@ -256,6 +399,23 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       document.removeEventListener("keydown", onKey);
     };
   }, [styleOpen]);
+
+  useEffect(() => {
+    if (!docxOpen) return;
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest(".docx-switch")) setDocxOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDocxOpen(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [docxOpen]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -327,6 +487,12 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
 
   void tick;
 
+  const footerAlign = page.pageNumberAlign === "left" ? "flex-start" : page.pageNumberAlign === "right" ? "flex-end" : "center";
+  const headerTop = Math.max(14, metrics.marginY - 28);
+  const footerTop = metrics.pageHeight - Math.max(22, metrics.marginBottom - 10);
+  const horizontalTicks = Array.from({ length: Math.floor(page.widthMm / 10) + 1 }, (_, index) => index * 10);
+  const verticalTicks = Array.from({ length: Math.floor(page.heightMm / 10) + 1 }, (_, index) => index * 10);
+
   return (
     <div className="doc-shell" data-phase="editor">
       <header className="doc-bar">
@@ -390,10 +556,44 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
               </div>
             ) : null}
           </div>
+          <span className="tool-sep" />
+          <button className="icon-btn" onClick={handleToc} title="插入或更新目录">
+            <Icon name="toc" />
+          </button>
+          <button className={`icon-btn${pageOpen ? " active" : ""}`} onClick={() => setPageOpen((open) => !open)} title="页面设置">
+            <Icon name="page" />
+          </button>
         </div>
 
         <div className="doc-right">
           <span className="word-chip">{words} 字</span>
+          <div className="docx-switch">
+            <button className={`icon-btn${docxOpen ? " active" : ""}`} onClick={() => setDocxOpen((open) => !open)} title="docx 导入 / 导出">
+              <Icon name="file" />
+            </button>
+            {docxOpen ? (
+              <div className="docx-menu" role="menu">
+                <button
+                  onClick={() => {
+                    setDocxOpen(false);
+                    props.onImportDocx();
+                  }}
+                >
+                  <strong>导入 docx</strong>
+                  <small>替换当前文档，打开降级清单</small>
+                </button>
+                <button
+                  onClick={() => {
+                    setDocxOpen(false);
+                    props.onExportDocx();
+                  }}
+                >
+                  <strong>导出 docx</strong>
+                  <small>保真范围：样式 / 表格 / 图片 / 页眉页脚</small>
+                </button>
+              </div>
+            ) : null}
+          </div>
           <button className="icon-btn" onClick={props.onOpen} title="打开文档 Ctrl+O">
             <Icon name="folder" />
           </button>
@@ -429,16 +629,46 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             ["--content-h" as string]: `${metrics.contentHeight}px`,
           }}
         >
+          {page.showRuler !== false ? (
+            <div className="ruler ruler-h" style={{ top: -24, width: metrics.pageWidth }} aria-hidden="true">
+              <span className="ruler-band" style={{ left: 0, width: metrics.marginX }} />
+              <span className="ruler-band" style={{ left: metrics.pageWidth - metrics.marginX, width: metrics.marginX }} />
+              {horizontalTicks.map((mm) => (
+                <span key={`h-${mm}`} className={`ruler-label${mm % 10 === 0 ? " major" : ""}`} style={{ left: mm * MM_TO_PX }}>
+                  {mm / 10}
+                </span>
+              ))}
+            </div>
+          ) : null}
           {Array.from({ length: pages }).map((_, index) => (
             <div key={`card-${index}`}>
               <div className="page-card" style={{ top: index * stride, height: metrics.pageHeight }} />
-              <div className="page-header" style={{ top: index * stride + 38, width: metrics.pageWidth }}>
+              {page.showRuler !== false ? (
+                <div className="ruler ruler-v" style={{ top: index * stride, height: metrics.pageHeight }} aria-hidden="true">
+                  <span className="ruler-band" style={{ top: 0, height: metrics.marginY }} />
+                  <span
+                    className="ruler-band"
+                    style={{ top: metrics.pageHeight - metrics.marginBottom, height: metrics.marginBottom }}
+                  />
+                  {verticalTicks.map((mm) => (
+                    <span key={`v-${mm}`} className={`ruler-label${mm % 10 === 0 ? " major" : ""}`} style={{ top: mm * MM_TO_PX }}>
+                      {mm / 10}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <div className="page-header" style={{ top: index * stride + headerTop, width: metrics.pageWidth }}>
                 <span>{page.header || title}</span>
                 <span className="page-header-mark">PENNA</span>
               </div>
-              <div className="page-footer" style={{ top: index * stride + metrics.pageHeight - 54, width: metrics.pageWidth }}>
-                <span>{footerText(index)}</span>
-              </div>
+              {page.showPageNumber !== false ? (
+                <div
+                  className="page-footer"
+                  style={{ top: index * stride + footerTop, width: metrics.pageWidth, justifyContent: footerAlign }}
+                >
+                  <span>{footerText(index)}</span>
+                </div>
+              ) : null}
             </div>
           ))}
           <div
@@ -453,6 +683,18 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         </div>
       </main>
 
+      {pageOpen ? (
+        <PagePanel
+          page={page}
+          onClose={() => setPageOpen(false)}
+          onApply={(next) => {
+            props.onPageChange(next);
+            setPageOpen(false);
+          }}
+        />
+      ) : null}
+      {tocNotice ? <div className="doc-toast">{tocNotice}</div> : null}
+
       <footer className="status-bar">
         <div className="status-left">
           <span>字数 <strong>{words}</strong></span>
@@ -465,8 +707,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           <span>第 {currentPage} 页 / 共 {pages} 页</span>
         </div>
         <div className="status-right">
-          <span>A4</span>
-          <span className="status-hide">100%</span>
+          <span>{page.paper || "自定义"}{page.widthMm > page.heightMm ? " · 横" : ""}</span>
+          <span className="status-hide">{Math.round(page.widthMm)} × {Math.round(page.heightMm)} mm</span>
           <span className="status-local"><i />本地</span>
         </div>
       </footer>

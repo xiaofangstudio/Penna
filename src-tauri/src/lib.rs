@@ -198,16 +198,27 @@ fn package_exists(path: String) -> bool {
     normalize_package_path(Path::new(&path)).is_dir()
 }
 
+pub mod mcp;
+pub mod docx;
+
+#[tauri::command]
+fn docx_import(path: String) -> Result<docx::DocxImportPayload, String> {
+    docx::import_docx(&path)
+}
+
+#[tauri::command]
+fn docx_export(path: String, document: Value, page: Value) -> Result<docx::DocxExportResult, String> {
+    docx::export_docx(&path, &document, &page)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_package, save_package, package_exists])
+        .invoke_handler(tauri::generate_handler![load_package, save_package, package_exists, docx_import, docx_export])
         .run(tauri::generate_context!())
         .expect("运行 Penna 时出错");
 }
-
-pub mod mcp;
 
 #[cfg(test)]
 mod tests {

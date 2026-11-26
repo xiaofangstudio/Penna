@@ -1,6 +1,6 @@
 # Penna 构建与验收
 
-> Papyra 办公套件之三 · 文字处理 · 版本 `0.1.0`（M0 骨架）· 2026-11-26
+> Papyra 办公套件之三 · 文字处理 · 版本 `0.4.0`（M0 + M1 + M2 + M3）· 2026-11-26
 
 ## 一 环境
 
@@ -41,6 +41,9 @@ npm run icons
 
 # M0 端到端（需要已启动的窗口 + CDP）
 node scripts/e2e-m0.mjs
+
+# M3 docx 导入导出端到端
+node scripts/m3-e2e.mjs
 
 # MCP stdio
 node scripts/mcp-smoke.mjs
@@ -186,6 +189,68 @@ Start-Process '...\src-tauri\target\debug\penna.exe' -WorkingDirectory '...\Penn
 
 均未签名，`release-0.2.0.sha256` 已写入；0.1.0 安装包保留。
 
+### 8.5 0.3.0 页面设置与目录验收记录
+
+| 项 | 结果 |
+| --- | --- |
+| A4 目录 | 3 页 6 标题；目录页码 1 / 1 / 1 / 2 / 2 / 3，与标题实际页一致 |
+| A5 横排 | 210×148，边距 18/18/20/20，7 页；目录页码 1 / 1 / 2 / 3 / 5 / 6，与标题实际页一致 |
+| 目录跳转 | 点击第 4 章，`paper-scroll.scrollTop=2400`，第 5 页顶对齐视口（留 8px），标题在页内约 150px |
+| 保存重开 | `M2-E2E.penna` 重开仍为 A5 210×148，页眉 / 页码设置与 7 页目录保持 |
+| 面板 1280 | 356×545（x=906、y=94），scroll=client=543 |
+| 面板 900 | 328×486（x=562、y=82），scroll=client=484，无溢出 |
+| 控制台 | 0 错误 |
+| MCP | `version 0.3.0`，`penna_info / read_text / validate_package / word_count` 四工具全过 |
+| Rust | `cargo test --release` 4 passed |
+| 构建 | Web 170 modules，主 JS 575.08 kB、CSS 33.14 kB；release 构建时间与产物见 8.6 |
+
+截图：`review-0.3.0/release/910-page-panel.png`、`911-page-a5.png`、`912-toc-jump.png`、`913-page-reopen.png`、`914-page-900.png`。日志：`m2-release.txt`、`m2-dev.txt`、`build-release3.log`、`mcp-test.txt`、`rust-test.txt`。
+
+### 8.6 0.3.0 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 3,846,656 B | `387C71E40A6E3EBC71C5F4738D5E10DDBE60626C5EF2CF8A50AC41906CBE2AC0` |
+| `Penna_0.3.0_x64-setup.exe` | 1,358,222 B | `8BFAF56239C01B806E84E2E7C7360A0CB21D6867BE9F22B4187D676EB845D4F0` |
+
+均未签名，`release-0.3.0.sha256` 已写入；0.2.0 安装包保留。
+
+### 8.7 0.4.0 docx 导入导出验收记录
+
+| 项 | 结果 |
+| --- | --- |
+| 导出 | `M1-E2E.penna` → `M3-M1-export.docx`，11,814 B；引用块 / 代码块 / 项目列表 / 超链接各 1 处降级，共 4 项 |
+| 导入 | 同文件读回 3 页，标题 `M3-M1-export`、`path=null`、`dirty=true`；heading 4 / paragraph 47 / table 2 / row 6 / cell 15 / image 1，无 warning |
+| 版式 | 第 3 页图片 520×300 完整；A4 210×297、边距 20/20/25/25、页脚页码域 |
+| 降级样本 | `M3-降级样本.docx` 含 SmartArt / 艺术字与文本框，弹窗 2 项，类型 / 处数 / 说明齐全 |
+| 保存重开 | `M3-导入.penna` 重开 3 页、1,642 字符，逐字与保存前一致；`dirty=false` |
+| 菜单 900 | 238×108，x=569、y=50、right=807、bottom=158；`Esc` 与外部点击均可关闭 |
+| 控制台 | 0 错误 |
+| 回归 | M0 / M1 / M2 release 全过 |
+| MCP | `version 0.4.0`，6 工具全过；docx 导入 1,555 字符、导出 11,814 B / 4 warnings |
+| Rust | `cargo test --release` 6 passed |
+| 构建 | Web 170 modules，主 JS 579.04 kB、CSS 34.85 kB；release 2m58s，NSIS 1.44 MiB |
+
+截图：`review-0.4.0/930-docx-menu.png`、`931-docx-export-warning.png`、`932-docx-imported.png`、`933-docx-degrade.png`、`934-docx-saved.png`、`934-docx-saved-image.png`、`935-docx-900.png`。日志：`m3-release.txt`、`m0-release.txt`、`m1-release.txt`、`m2-release.txt`、`mcp-test.txt`、`rust-test-release.txt`、`build-release.log`。
+
+启动 release 跑 M3：
+
+````powershell
+$env:WEBVIEW2_USER_DATA_FOLDER='...\Penna\review-0.4.0\webview-release'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9449'
+Start-Process '...\src-tauri\target\release\penna.exe'
+node scripts\m3-e2e.mjs
+````
+
+### 8.8 0.4.0 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,186,624 B | `04D93FEFAC34F48D59B58F237D2FF898EC57B63567D70F6EEE8090AE9D143284` |
+| `Penna_0.4.0_x64-setup.exe` | 1,513,265 B | `8CF81879F75CD39607D77EF07A3B5288FEEDF111EF9E45B62AF6D1A4D020EE59` |
+
+均未签名，`release-0.4.0.sha256` 已写入；0.3.0 安装包保留。
+
 ## 九 踩坑记录
 
 1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
@@ -196,10 +261,20 @@ Start-Process '...\src-tauri\target\debug\penna.exe' -WorkingDirectory '...\Penn
 6. **900px 最近文档单列**：单列会把卡片拉到 530px 宽，只剩一格很空；保留 2 列，卡片宽度约 255px。
 7. **测试接缝别直连实现**：E2E 走 `window.__penna`，但保存/打开仍调真实 Rust command，不能只 mock 前端。
 8. **MCP 与前端字数口径**：中文按字、英文按词、字符不计空白；两侧都按这一口径，避免同一文档两个字数。
+9. **`scrollIntoView` 只保证可见**：目录点击第 4 章时它只把标题滚进视口，落点停在上一页。改为按标题坐标找所在 `.page-card`，把页顶对齐视口并留 8px 呼吸位。
+10. **修订标签前缀误伤**：`<w:ins` 同时命中表格边框 `<w:insideH`，把普通表格算成 4 处修订。降级扫描改为精确匹配 `<tag>` / `<tag ` / `<tag/>`。
+11. **同组件换文档不重挂载**：`DocEditor` 只在构造时读 `initialDocument`，导入后纸面仍是旧内容。App 用 `docKey` 递增并把它当 `key`，强制重建编辑器。
+12. **页眉引用被图片连坐**：`section_xml` 原按 `ctx.rels` 是否为空决定写 header/footer reference，无图片时页眉直接漏掉。改为固定写引用，内容再由 page 决定。
+13. **docx 菜单关不掉**：原先只靠按钮切换，点空白、按 `Esc` 都留在屏上。补 `mousedown` 外部点击和 `Escape` 监听。
+14. **导出误走离开确认**：导出不离开当前文档，却包在 `guard()` 里；有改动时点导出先弹“离开”。去掉导出的 guard，仅导入保留。
+15. **降级文案不能含糊**：“未写入”会被读成内容丢失，“原文没有被静默丢掉”又承诺过头。统一为“已降级 / 已逐项列出，不静默处理”。
 
 ## 十 已知边界
 
-- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。批注、目录、docx、PDF、打印仍未做。
+- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐。批注、PDF、打印仍未做。
+- docx 只在 Penna 内做导出→导入闭环与合成降级样本，尚未用真实 Word 2016 / 365 打开验证；复杂样式、页码域、图片锚定可能被 Word 重排。
+- SmartArt / 艺术字、文本框、公式、修订、OLE、批注、域、图表只保证弹窗告知，不保证内容重建完整。
+- 列表导出为文本前缀 / 缩进，Word 中不能续编；链接地址、目录域不写入；纵向合并不写入，列宽平均分配。
 - 分页按顶层块，超长单块不拆行；整张表比一页高会溢出，不做表内分页。
 - 图片以 data URL 内嵌，`media/` 仍为空；无拖放 / 粘贴截图、裁剪、旋转、环绕。
 - 表格无合并单元格、列宽 / 行高拖动、斜线表头。
@@ -207,7 +282,9 @@ Start-Process '...\src-tauri\target\debug\penna.exe' -WorkingDirectory '...\Penn
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
-*小方工作室 · Penna · 构建与验收 · 0.2.0 · 2026-11-26*
+*小方工作室 · Penna · 构建与验收 · 0.4.0 · 2026-11-26*
+
+
 
 
 

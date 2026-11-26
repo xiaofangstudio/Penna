@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { A4_PAGE, EMPTY_DOCUMENT, countText, loadRecent, rememberRecent, titleFromPath, type DocumentPackage, type PageSettings, type RecentDocument } from "./lib/model";
-import { loadPackage, pickOpenPath, pickSavePath, savePackage } from "./lib/tauri";
+import { exportDocx, importDocx, loadPackage, pickDocxOpenPath, pickDocxSavePath, pickOpenPath, pickSavePath, savePackage, type Degradation } from "./lib/tauri";
 import { Splash } from "./components/Splash";
 import { Welcome } from "./components/Welcome";
 import { DocEditor, type EditorHandle } from "./components/DocEditor";
@@ -10,6 +10,8 @@ type Phase = "splash" | "welcome" | "editor";
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 type LeaveIntent = null | { action: () => void };
+
+type DocxNotice = { title: string; intro: string; items: Degradation[] };
 
 const freshDocument = (): DocumentPackage => ({
   document: EMPTY_DOCUMENT,
@@ -28,7 +30,10 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [focusEnd, setFocusEnd] = useState(false);
+  const [docKey, setDocKey] = useState(0);
   const [leaveIntent, setLeaveIntent] = useState<LeaveIntent>(null);
+  const [docxNotice, setDocxNotice] = useState<DocxNotice | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
   const editorRef = useRef<EditorHandle>(null);
   const documentRef = useRef(document);
   const autosaveTimer = useRef<number | null>(null);
@@ -43,6 +48,12 @@ export function App() {
   useEffect(() => {
     documentRef.current = document;
   }, [document]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
 
   useEffect(() => {
     if (phase !== "welcome") return;
@@ -63,6 +74,7 @@ export function App() {
 
   const createDocument = () => {
     setDocument(freshDocument());
+    setDocKey((key) => key + 1);
     setDirty(false);
     setSaveState("idle");
     setSavedAt(null);
@@ -84,6 +96,7 @@ export function App() {
         path: loaded.path || path,
       };
       setDocument(next);
+      setDocKey((key) => key + 1);
       setDirty(false);
       setSaveState("idle");
       setSavedAt(Date.now());
@@ -103,6 +116,79 @@ export function App() {
     setError(null);
     const path = await pickOpenPath();
     if (path) await openAt(path);
+  };
+
+  const importDocxAt = async (path: string) => {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      const loaded = await importDocx(path);
+      const page: PageSettings = { ...A4_PAGE, ...(loaded.page ?? {}) };
+      const next: DocumentPackage = {
+        document: loaded.document ?? EMPTY_DOCUMENT,
+        page,
+        title: loaded.title || titleFromPath(path),
+        path: null,
+      };
+      setDocument(next);
+      documentRef.current = next;
+      setDocKey((key) => key + 1);
+      setDirty(true);
+      setSaveState("idle");
+      setSavedAt(null);
+      setFocusEnd(false);
+      setPhase("editor");
+      if (loaded.warnings.length > 0) {
+        const total = loaded.warnings.reduce((sum, item) => sum + item.count, 0);
+        setDocxNotice({
+          title: `docx 已导入 · ${total} 处高级内容已降级`,
+          intro: "下列内容超出 Penna 的 docx 保真范围，已按说明降级为普通内容；已逐项列出，不静默处理。",
+          items: loaded.warnings,
+        });
+      } else {
+        setFlash("docx 已导入，未发现降级内容");
+      }
+      return true;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const importDocxDialog = async () => {
+    if (busy) return;
+    const path = await pickDocxOpenPath();
+    if (path) await importDocxAt(path);
+  };
+
+  const exportDocxAt = async (target?: string) => {
+    if (busy || !editorRef.current) return false;
+    const path = target ?? await pickDocxSavePath(documentRef.current.title);
+    if (!path) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await exportDocx(path, editorRef.current.getJSON(), documentRef.current.page);
+      if (result.warnings.length > 0) {
+        const total = result.warnings.reduce((sum, item) => sum + item.count, 0);
+        setDocxNotice({
+          title: `docx 已导出 · ${total} 项已降级`,
+          intro: "以下内容超出 Penna 的 docx 导出保真范围，已按说明处理；其余样式、表格、图片、页眉页脚已写入。",
+          items: result.warnings,
+        });
+      } else {
+        setFlash(`已导出 ${titleFromPath(path)} · ${result.bytes} B`);
+      }
+      return true;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const persist = async (explicitPath?: string, silent = false) => {
@@ -145,6 +231,13 @@ export function App() {
     setSaveState((state) => (state === "saving" ? state : "idle"));
   };
 
+  const handlePageChange = (page: PageSettings) => {
+    const next = { ...documentRef.current, page };
+    documentRef.current = next;
+    setDocument(next);
+    handleChange();
+  };
+
   useEffect(() => {
     if (phase !== "editor") return;
     if (!dirty || !document.path) return;
@@ -173,6 +266,9 @@ export function App() {
     setLeaveIntent({ action });
   };
 
+  const handleImportDocx = () => guard(() => void importDocxDialog());
+  const handleExportDocx = () => void exportDocxAt();
+
   const handleBack = () => guard(() => setPhase("welcome"));
   const handleOpenFromEditor = () => guard(() => void openDialog());
 
@@ -200,6 +296,10 @@ export function App() {
       openPath: (path: string) => openAt(path),
       saveTo: (path: string) => persist(path),
       save: () => persist(),
+      importDocx: (path: string) => importDocxAt(path),
+      exportDocx: (path?: string) => exportDocxAt(path),
+      docxNotice: () => docxNotice,
+      dismissDocxNotice: () => setDocxNotice(null),
       back: () => handleBack(),
       editor: {
         setText: (text: string) => editorRef.current?.setText(text),
@@ -209,7 +309,11 @@ export function App() {
         getText: () => editorRef.current?.getText(),
         focus: (at?: "end") => editorRef.current?.focus(at),
         pages: () => window.document.querySelectorAll(".page-card").length,
+        insertToc: () => editorRef.current?.insertToc(),
+        refreshToc: () => editorRef.current?.refreshToc(),
+        tocInfo: () => editorRef.current?.tocInfo(),
       },
+      page: () => ({ ...documentRef.current.page }),
       state: () => ({
         phase,
         title: documentRef.current.title,
@@ -236,6 +340,7 @@ export function App() {
         />
       ) : (
         <DocEditor
+          key={docKey}
           ref={editorRef}
           document={document.document}
           page={document.page}
@@ -245,8 +350,11 @@ export function App() {
           savedAt={savedAt}
           focusEnd={focusEnd}
           onChange={handleChange}
+          onPageChange={handlePageChange}
           onSave={() => void persist()}
           onOpen={handleOpenFromEditor}
+          onImportDocx={handleImportDocx}
+          onExportDocx={handleExportDocx}
           onBack={handleBack}
         />
       )}
@@ -255,6 +363,34 @@ export function App() {
         <div className="toast error" onClick={() => setError(null)}>
           <span>{error}</span>
           <IconClose />
+        </div>
+      ) : null}
+
+      {flash && phase === "editor" ? (
+        <div className="toast ok" onClick={() => setFlash(null)}>
+          <span>{flash}</span>
+        </div>
+      ) : null}
+
+      {docxNotice ? (
+        <div className="modal-scrim">
+          <div className="docx-modal">
+            <div className="docx-badge">DOCX</div>
+            <h2>{docxNotice.title}</h2>
+            <p>{docxNotice.intro}</p>
+            <ul>
+              {docxNotice.items.map((item) => (
+                <li key={`${item.kind}-${item.detail}`}>
+                  <strong>{item.kind}</strong>
+                  <span>{item.count} 处</span>
+                  <small>{item.detail}</small>
+                </li>
+              ))}
+            </ul>
+            <div className="leave-actions">
+              <button className="btn-primary compact" onClick={() => setDocxNotice(null)}>知道了</button>
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -283,3 +419,4 @@ function IconClose() {
     </svg>
   );
 }
+

@@ -76,7 +76,7 @@ fn initialize_result(id: Value, params: &Value) -> Value {
                 "title": "Penna 文字处理",
                 "version": env!("CARGO_PKG_VERSION")
             },
-            "instructions": "Penna 的本地文档工具。路径必须是本机绝对路径；只读检查 .penna 目录包（document.json / page.json），不修改原文件。"
+            "instructions": "Penna 的本地文档工具。路径必须是本机绝对路径；.penna 工具只读（document.json / page.json），penna_docx_export 只写 output 指定的 docx，不修改 .penna 原文件。"
         }
     })
 }
@@ -116,6 +116,8 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "penna_read_text" => read_text(arguments),
         "penna_word_count" => word_count(arguments),
         "penna_validate_package" => validate(arguments),
+        "penna_docx_import" => docx_import(arguments),
+        "penna_docx_export" => docx_export(arguments),
         _ => Err(format!("未知工具：{name}")),
     }
 }
@@ -196,6 +198,25 @@ fn validate(arguments: &Value) -> Result<Value, String> {
         "title": package.title,
         "path": package.path.to_string_lossy(),
     }))
+}
+
+fn docx_import(arguments: &Value) -> Result<Value, String> {
+    let path = path_argument(arguments)?;
+    let payload = crate::docx::import_docx(&path)?;
+    serde_json::to_value(payload).map_err(|error| format!("序列化导入结果失败：{error}"))
+}
+
+fn docx_export(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let output = arguments
+        .get("output")
+        .and_then(Value::as_str)
+        .map(|value| value.to_string())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "缺少 output 参数".to_string())?;
+    let page = package.page.unwrap_or_else(|| json!({}));
+    let result = crate::docx::export_docx(&output, &package.document, &page)?;
+    serde_json::to_value(result).map_err(|error| format!("序列化导出结果失败：{error}"))
 }
 
 fn count_words(text: &str) -> (usize, usize) {
@@ -279,6 +300,27 @@ fn tool_definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
                 "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_docx_import",
+            "description": "读取 .docx，返回 Tiptap 文档 JSON、页面设置、标题、纯文本与降级清单；不写入任何文件。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 文件" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_docx_export",
+            "description": "把 .penna 导出为 .docx；支持标题、字符样式、表格、图片、页面设置与页眉页脚，返回字节数与降级清单。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" },
+                    "output": { "type": "string", "description": "本机绝对路径，导出目标 .docx" }
+                },
+                "required": ["path", "output"]
             }
         }),
     ]
