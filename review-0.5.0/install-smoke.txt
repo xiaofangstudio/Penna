@@ -1,0 +1,32 @@
+Penna 0.5.0 发布烟测
+日期：2026-11-27
+环境：Windows 本机，PowerShell 7.6.4
+
+一、安装包
+文件：Penna_0.5.0_x64-setup.exe
+大小：1,527,165 B
+SHA-256：4659363FF45FFD28D051395AF39F7A17CDCE2B9297D6F3ECEE5C55B10515F180
+静默安装：/S /D=D:\20533\deskbox\fangwork\Papyra\Penna\review-0.5.0\install-smoke
+安装退出码：0
+安装结果：penna.exe 4,214,272 B；uninstall.exe 79,409 B；LICENSE 1,090 B
+版本信息：FileVersion 0.5.0 / ProductVersion 0.5.0 / ProductName Penna / CompanyName fangstudio
+启动：CDP 9462 返回 title「Penna · 文字处理」，url http://tauri.localhost/
+卸载：uninstall.exe /S，退出码 0；安装目录已删除
+注册表：HKCU Uninstall 下无 Penna 残留项
+
+二、便携版
+文件：Penna-0.5.0-portable-win64.zip
+大小：1,838,722 B
+SHA-256：78CCF8EE80C7115661674A87DBC12D38CBD0A4FBCAE3611E921F31550DDBE5ED
+内容：Penna.exe / LICENSE / release-notes-0.5.0.md / release-0.5.0.sha256
+解压后 Penna.exe SHA-256：9828C53D4AE4BB07193587F22D539A432F4AF8D483932F41D86834A5BFF17032
+版本：0.5.0
+启动：CDP 9464 返回 title「Penna · 文字处理」，url http://tauri.localhost/
+
+三、签名
+penna.exe：NotSigned
+Penna_0.5.0_x64-setup.exe：NotSigned
+SmartScreen 会提示未知发布者；代码签名证书仍未配置。
+
+结论：安装、启动、卸载与便携版启动全部通过，无安装残留。外部 GitHub Release / FangBox 上架未执行。
+

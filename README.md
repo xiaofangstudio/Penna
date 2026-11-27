@@ -130,8 +130,8 @@ docx 作为**交换格式**（导入导出），`.penna` 才是编辑态——�
 | M1 | 能写 | 富文本全套 + 表格图片 + 撤销重做 | ✅ 0.2.0 已交付 |
 | M2 | 能排 | 页面设置 + 页码 + 目录 + 标尺 | ✅ 0.3.0 已交付 |
 | M3 | 能通 | docx 导入导出保真范围达标 + 降级告知机制 | ✅ 0.4.0 已交付 |
-| M4 | 能出 | 批注 + PDF/HTML/MD 导出 + 打印 |
-| M5 | 发布 | 安装包 + GitHub Release + 上架 FangBox |
+| M4 | 能出 | 批注 + PDF/HTML/MD 导出 + 打印 | ✅ 0.5.0 已交付 |
+| M5 | 发布 | 安装包 + GitHub Release + 上架 FangBox | 本地发布材料 ✅；GitHub Release / FangBox 待授权 |
 
 一期 = M0 到 M4。
 
@@ -514,12 +514,39 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 
 | 文件 | 大小 | SHA-256 |
 | --- | ---: | --- |
-| `Penna.exe` | 4,214,272 B（4.02 MiB） | `D785418647943E588C1DEAEA5A628EBAE68DCE2DBB178FE34E3AB7494A8C4F15` |
-| `Penna_0.5.0_x64-setup.exe` | 1,526,724 B（1.46 MiB） | `0437D66C2D8C0DEB5AF067FA84915051646B8E538564C4D7835A03D6F374AC7C` |
+| `Penna.exe` | 4,214,272 B（4.02 MiB） | `9828C53D4AE4BB07193587F22D539A432F4AF8D483932F41D86834A5BFF17032` |
+| `Penna_0.5.0_x64-setup.exe` | 1,527,165 B（1.46 MiB） | `4659363FF45FFD28D051395AF39F7A17CDCE2B9297D6F3ECEE5C55B10515F180` |
 
 产物已复制到 `Penna/` 与套件根目录，`release-0.5.0.sha256` / `release-penna-0.5.0.sha256` 已写入；0.3.0 / 0.4.0 安装包保留作历史。
 
+## 十六 M5 本地发布（0.5.0）
+
+### 16.1 发布材料
+
+- `LICENSE`：MIT，版权署名小方工作室。
+- `CHANGELOG.md`：0.1.0–0.5.0 全量变更记录。
+- `release-notes-0.5.0.md`：可直接作为 GitHub Release 正文；包含功能、验收、安装、校验与已知边界。
+- `Penna-0.5.0-portable-win64.zip`：便携版，含 `Penna.exe`、`LICENSE`、release notes 与校验文件；1,838,722 B，SHA-256 `78CCF8EE80C7115661674A87DBC12D38CBD0A4FBCAE3611E921F31550DDBE5ED`。
+- `release-0.5.0.sha256`：exe、安装包、便携版三条校验和。
+
+### 16.2 安装 / 卸载烟测
+
+- 静默安装到临时目录：`/S /D=...\install-smoke`，退出码 0；`penna.exe` 4,214,272 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B。
+- 安装后版本：FileVersion / ProductVersion 均为 `0.5.0`，ProductName `Penna`，CompanyName `fangstudio`。
+- 启动：CDP 返回 `Penna · 文字处理` 与 `http://tauri.localhost/`。
+- 卸载：`uninstall.exe /S` 退出码 0，目录删除，HKCU Uninstall 无残留项。
+- 便携版：解压后 exe 哈希与发布件一致，启动正常。
+
+完整记录在 `review-0.5.0/install-smoke.txt`。
+
+### 16.3 代码签名与外部上架
+
+- `penna.exe` 与安装包均为 `NotSigned`，SmartScreen 会提示未知发布者；证书未配置。
+- 仓库未配置 git remote；GitHub 连接器当前仅能读取身份，仓库级操作返回授权失败，GitHub Release 未执行。
+- FangBox 的上传入口、包规范与凭据未提供，上架未执行。
+
 *小方工作室 · Penna · 0.5.0 批注与导出 ｜ Papyra 办公套件 ｜ 2026-11-27*
+
 
 
 

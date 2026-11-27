@@ -290,10 +290,28 @@ node scripts\m3-e2e.mjs
 
 | 文件 | 大小 | SHA-256 |
 | --- | ---: | --- |
-| `Penna.exe` | 4,214,272 B | `D785418647943E588C1DEAEA5A628EBAE68DCE2DBB178FE34E3AB7494A8C4F15` |
-| `Penna_0.5.0_x64-setup.exe` | 1,526,724 B | `0437D66C2D8C0DEB5AF067FA84915051646B8E538564C4D7835A03D6F374AC7C` |
+| `Penna.exe` | 4,214,272 B | `9828C53D4AE4BB07193587F22D539A432F4AF8D483932F41D86834A5BFF17032` |
+| `Penna_0.5.0_x64-setup.exe` | 1,527,165 B | `4659363FF45FFD28D051395AF39F7A17CDCE2B9297D6F3ECEE5C55B10515F180` |
+| `Penna-0.5.0-portable-win64.zip` | 1,838,722 B | `78CCF8EE80C7115661674A87DBC12D38CBD0A4FBCAE3611E921F31550DDBE5ED` |
 
 均未签名，`release-0.5.0.sha256` 已写入；0.3.0 / 0.4.0 安装包保留。
+
+### 8.11 0.5.0 发布材料与安装烟测
+
+```powershell
+# 便携版
+Compress-Archive -Path '.\Penna.exe', '.\LICENSE', '.\release-notes-0.5.0.md', '.\release-0.5.0.sha256' `
+  -DestinationPath '.\Penna-0.5.0-portable-win64.zip' -CompressionLevel Optimal
+
+# 静默安装 / 启动 / 卸载
+Start-Process '.\Penna_0.5.0_x64-setup.exe' -ArgumentList '/S', '/D=...\install-smoke' -Wait
+Start-Process '...\install-smoke\penna.exe'
+Start-Process '...\install-smoke\uninstall.exe' -ArgumentList '/S' -Wait
+```
+
+检查项：安装退出码 0、exe 版本 0.5.0、CDP 标题 `Penna · 文字处理`、卸载退出码 0、目录删除、HKCU Uninstall 无残留。记录在 `review-0.5.0/install-smoke.txt`。
+
+GitHub Release 需要 git remote 与仓库级授权；FangBox 需要上传入口与凭据。二者当前未配置，发布材料已备好。
 
 ## 九 踩坑记录
 
@@ -336,6 +354,7 @@ node scripts\m3-e2e.mjs
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
 *小方工作室 · Penna · 构建与验收 · 0.5.0 · 2026-11-27*
+
 
 
 
