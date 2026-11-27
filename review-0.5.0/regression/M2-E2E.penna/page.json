@@ -1,0 +1,14 @@
+{
+  "footer": "第 {page} 页 / 共 {pages} 页",
+  "header": "Papyra · 内部稿",
+  "heightMm": 148,
+  "marginBottomMm": 18,
+  "marginLeftMm": 20,
+  "marginRightMm": 20,
+  "marginTopMm": 18,
+  "pageNumberAlign": "right",
+  "paper": "A5",
+  "showPageNumber": true,
+  "showRuler": true,
+  "widthMm": 210
+}

@@ -30,7 +30,9 @@ type IconName =
   | "highlight"
   | "link"
   | "eraser"
-  | "toc";
+  | "toc"
+  | "comment"
+  | "printer";
 
 const paths: Record<IconName, ReactNode> = {
   plus: (
@@ -204,6 +206,19 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M5 6.5h6M5 12h9M5 17.5h6" />
       <path d="M15.5 5.5h2v13" />
       <path d="M14 18.5h5" />
+    </>
+  ),
+  comment: (
+    <>
+      <path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6l-4.5 3.5v-3.5h-.5a2 2 0 0 1-2-2z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </>
+  ),
+  printer: (
+    <>
+      <path d="M7 9V4.5h10V9" />
+      <path d="M5.5 9h13a2 2 0 0 1 2 2v5h-3v3h-11v-3h-3v-5a2 2 0 0 1 2-2z" />
+      <path d="M7 16.5h10v3.5H7z" />
     </>
   ),
 };

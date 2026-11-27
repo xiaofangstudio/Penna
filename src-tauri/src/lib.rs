@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub struct PackagePayload {
     document: Value,
     page: Option<Value>,
+    comments: Option<Value>,
     title: String,
     path: String,
     text: String,
@@ -14,8 +15,8 @@ pub struct PackagePayload {
 
 #[derive(Serialize)]
 pub struct SaveResult {
-    path: String,
-    bytes: u64,
+    pub path: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug)]
@@ -24,6 +25,7 @@ pub(crate) struct Package {
     pub title: String,
     pub document: Value,
     pub page: Option<Value>,
+    pub comments: Option<Value>,
     pub text: String,
     pub bytes: u64,
 }
@@ -56,24 +58,33 @@ pub(crate) fn read_package(path: &str) -> Result<Package, String> {
         None
     };
     let text = extract_text(&document);
+    let comments_path = folder.join("comments.json");
+    let comments = if comments_path.is_file() {
+        let comments_bytes = std::fs::read(&comments_path).map_err(|e| format!("读取 comments.json 失败：{e}"))?;
+        Some(serde_json::from_slice(&comments_bytes).map_err(|e| format!("comments.json 不是合法 JSON：{e}"))?)
+    } else {
+        None
+    };
     let title = folder
         .file_stem()
         .map(|value| value.to_string_lossy().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "未命名文档".into());
     let bytes = document_bytes.len() as u64
-        + page_path.metadata().map(|meta| meta.len()).unwrap_or(0);
+        + page_path.metadata().map(|meta| meta.len()).unwrap_or(0)
+        + comments_path.metadata().map(|meta| meta.len()).unwrap_or(0);
     Ok(Package {
         path: folder,
         title,
         document,
         page,
+        comments,
         text,
         bytes,
     })
 }
 
-pub(crate) fn write_package(path: &str, document: &Value, page: &Value) -> Result<(PathBuf, u64), String> {
+pub(crate) fn write_package(path: &str, document: &Value, page: &Value, comments: Option<&Value>) -> Result<(PathBuf, u64), String> {
     let raw = PathBuf::from(path);
     if !raw.is_absolute() {
         return Err("保存路径必须是本机绝对路径".into());
@@ -91,12 +102,20 @@ pub(crate) fn write_package(path: &str, document: &Value, page: &Value) -> Resul
     write_atomic(&folder.join("document.json"), &document_text)?;
     write_atomic(&folder.join("page.json"), &page_text)?;
 
-    let comments = folder.join("comments.json");
-    if !comments.exists() {
-        let _ = write_atomic(&comments, b"{\n  \"threads\": []\n}\n");
-    }
+    let comments_path = folder.join("comments.json");
+    let comments_text = if let Some(value) = comments {
+        let body = serde_json::to_vec_pretty(value).map_err(|e| format!("序列化 comments.json 失败：{e}"))?;
+        write_atomic(&comments_path, &body)?;
+        body
+    } else if comments_path.exists() {
+        Vec::new()
+    } else {
+        let body = b"{\n  \"threads\": []\n}\n".to_vec();
+        write_atomic(&comments_path, &body)?;
+        body
+    };
 
-    let bytes = document_text.len() as u64 + page_text.len() as u64;
+    let bytes = document_text.len() as u64 + page_text.len() as u64 + comments_text.len() as u64;
     Ok((folder, bytes))
 }
 
@@ -112,7 +131,7 @@ pub(crate) fn normalize_package_path(path: &Path) -> PathBuf {
     }
 }
 
-fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let file_name = target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -178,6 +197,7 @@ fn load_package(path: String) -> Result<PackagePayload, String> {
     Ok(PackagePayload {
         document: package.document,
         page: package.page,
+        comments: package.comments,
         title: package.title,
         path: package.path.to_string_lossy().to_string(),
         text: package.text,
@@ -185,8 +205,8 @@ fn load_package(path: String) -> Result<PackagePayload, String> {
 }
 
 #[tauri::command]
-fn save_package(path: String, document: Value, page: Value) -> Result<SaveResult, String> {
-    let (folder, bytes) = write_package(&path, &document, &page)?;
+fn save_package(path: String, document: Value, page: Value, comments: Option<Value>) -> Result<SaveResult, String> {
+    let (folder, bytes) = write_package(&path, &document, &page, comments.as_ref())?;
     Ok(SaveResult {
         path: folder.to_string_lossy().to_string(),
         bytes,
@@ -200,6 +220,7 @@ fn package_exists(path: String) -> bool {
 
 pub mod mcp;
 pub mod docx;
+pub mod export;
 
 #[tauri::command]
 fn docx_import(path: String) -> Result<docx::DocxImportPayload, String> {
@@ -211,11 +232,21 @@ fn docx_export(path: String, document: Value, page: Value) -> Result<docx::DocxE
     docx::export_docx(&path, &document, &page)
 }
 
+#[tauri::command]
+fn write_text_file(path: String, text: String) -> Result<SaveResult, String> {
+    export::write_text(&path, &text)
+}
+
+#[tauri::command]
+fn pdf_export(path: String, html: String) -> Result<SaveResult, String> {
+    export::pdf(&html, &path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_package, save_package, package_exists, docx_import, docx_export])
+        .invoke_handler(tauri::generate_handler![load_package, save_package, package_exists, docx_import, docx_export, write_text_file, pdf_export])
         .run(tauri::generate_context!())
         .expect("运行 Penna 时出错");
 }
@@ -245,7 +276,7 @@ mod tests {
     fn writes_and_reads_package() {
         let folder = temp_dir("roundtrip");
         let page = json!({ "paper": "A4", "widthMm": 210, "heightMm": 297 });
-        let (path, bytes) = write_package(folder.to_string_lossy().as_ref(), &sample_document(), &page).unwrap();
+        let (path, bytes) = write_package(folder.to_string_lossy().as_ref(), &sample_document(), &page, None).unwrap();
         assert!(path.is_dir());
         assert!(bytes > 0);
         let package = read_package(path.to_string_lossy().as_ref()).unwrap();
@@ -260,7 +291,7 @@ mod tests {
     fn appends_penna_extension() {
         let folder = temp_dir("extension");
         let page = json!({ "paper": "A4" });
-        let (path, _) = write_package(folder.to_string_lossy().as_ref(), &sample_document(), &page).unwrap();
+        let (path, _) = write_package(folder.to_string_lossy().as_ref(), &sample_document(), &page, None).unwrap();
         assert!(path.to_string_lossy().ends_with(".penna"));
         let _ = std::fs::remove_dir_all(&path);
     }
@@ -270,7 +301,7 @@ mod tests {
         let document = sample_document();
         let page = json!({});
         assert!(read_package("relative.penna").is_err());
-        assert!(write_package("relative.penna", &document, &page).is_err());
+        assert!(write_package("relative.penna", &document, &page, None).is_err());
     }
 
     #[test]
@@ -283,3 +314,4 @@ mod tests {
         let _ = std::fs::remove_file(folder);
     }
 }
+

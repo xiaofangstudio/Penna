@@ -251,6 +251,50 @@ node scripts\m3-e2e.mjs
 
 均未签名，`release-0.4.0.sha256` 已写入；0.3.0 安装包保留。
 
+### 8.9 0.5.0 批注与导出
+
+```powershell
+# 发布：exe + NSIS
+npm run tauri build
+
+# 后端测试（含 Edge 生成 %PDF）
+cd src-tauri
+cargo test --release
+
+# 启动 release 跑 M4（端口按本轮实际改）
+$env:WEBVIEW2_USER_DATA_FOLDER='...\Penna\review-0.5.0\webview-official'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9457'
+Start-Process '...\src-tauri\target\release\penna.exe'
+$env:PENNA_CDP='http://127.0.0.1:9457'
+node scripts\m4-e2e.mjs
+```
+
+M4 脚本会先打开干净的 `review-0.5.0/regression/M1-E2E.penna`，立刻另存为 `review-0.5.0/M4-批注.penna`，再添加批注；不能让自动保存写回 M1 样本。
+
+截图：`940-comment-added.png`、`941-comment-reply-resolved.png`、`942-comment-reopen.png`、`943-html-export.png`、`944-comment-900.png`、`945-print-menu.png`、`946-pdf-page1.png`、`947-docx-comment-warning.png`。日志：`m4-e2e-final.txt`、`mcp-test.txt`、`rust-test.txt`、`build-release.log`、`regression/`。
+
+回归（按顺序在同一窗口）：
+
+```powershell
+$env:PENNA_CDP='9454'                        # M0 / M1 用裸端口
+$env:PENNA_REVIEW_DIR='...\review-0.5.0\regression'
+node scripts\e2e-m0.mjs
+node scripts\e2e-m1.mjs
+$env:PENNA_CDP='http://127.0.0.1:9454'
+node scripts\m2-e2e.mjs
+$env:PENNA_SOURCE='...\review-0.5.0\regression\M1-E2E.penna'
+node scripts\m3-e2e.mjs
+```
+
+### 8.10 0.5.0 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,214,272 B | `71422AFEDC3C0B076FCE75319A2E0366AF15DABB6F171D92C95EF35F1852735D` |
+| `Penna_0.5.0_x64-setup.exe` | 1,526,703 B | `FC0D2F3F122908ABEA605FD0317128CF2CC343A688B1142E8CDFFE43B5E4DD41` |
+
+均未签名，`release-0.5.0.sha256` 已写入；0.3.0 / 0.4.0 安装包保留。
+
 ## 九 踩坑记录
 
 1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
@@ -268,10 +312,19 @@ node scripts\m3-e2e.mjs
 13. **docx 菜单关不掉**：原先只靠按钮切换，点空白、按 `Esc` 都留在屏上。补 `mousedown` 外部点击和 `Escape` 监听。
 14. **导出误走离开确认**：导出不离开当前文档，却包在 `guard()` 里；有改动时点导出先弹“离开”。去掉导出的 guard，仅导入保留。
 15. **降级文案不能含糊**：“未写入”会被读成内容丢失，“原文没有被静默丢掉”又承诺过头。统一为“已降级 / 已逐项列出，不静默处理”。
+16. **Edge 启动器先退出**：`msedge.exe --print-to-pdf` 的控制台进程可能先返回，PDF 由后续浏览器进程写出；此时立刻删临时 HTML / profile 会得到空文件。必须轮询目标 PDF 到大小稳定，再清理。
+17. **`Command::output()` 会堵死**：浏览器进程有时迟迟不退出，同步等 stdout 会把 Tauri 命令卡到前端 `invoke` 超时。改为 `spawn` + 最长 12 秒轮询，拿到文件后 `kill` / `wait`。
+18. **批注 E2E 会污染样本**：打开 `M1-E2E.penna` 后直接加批注，1.4 秒自动保存会写回原样本，下一次跑就把“2 条待处理”当初始状态。M4 脚本先 `saveTo` 新包，再加批注。
+19. **右键菜单截图别抢动画**：菜单 `menu-in` 0.16 秒，动画中截图会透出下面的标尺刻度，像层级错乱；等 260ms 再截。
+20. **批注不写 docx 必须显式说**：正文 Mark 和线程都只存 `.penna`，docx 导出若静默丢弃会被当成 bug；现在只要存在批注就追加“批注 · N 处”降级项。
 
 ## 十 已知边界
 
-- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐。批注、PDF、打印仍未做。
+- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐。
+- 批注锚在正文文字上，删除或大段替换被批注文字会留下无锚线程；不做自动重锚，也不对接 Word 批注模型。
+- PDF 只查 Windows 的 Edge，Edge 缺失 / 被策略禁用时失败；HTML / Markdown / 打印不依赖 Edge，但打印最终仍走系统对话框。
+- HTML 用固定毫米纸面，不做响应式回流；Markdown 丢页眉页脚、页码、页面尺寸、字色 / 高亮与批注。
+- 批注不进入 PDF / HTML / Markdown / 打印；导出前若需要保留批注，必须自行并入正文。
 - docx 只在 Penna 内做导出→导入闭环与合成降级样本，尚未用真实 Word 2016 / 365 打开验证；复杂样式、页码域、图片锚定可能被 Word 重排。
 - SmartArt / 艺术字、文本框、公式、修订、OLE、批注、域、图表只保证弹窗告知，不保证内容重建完整。
 - 列表导出为文本前缀 / 缩进，Word 中不能续编；链接地址、目录域不写入；纵向合并不写入，列宽平均分配。
@@ -282,7 +335,7 @@ node scripts\m3-e2e.mjs
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
-*小方工作室 · Penna · 构建与验收 · 0.4.0 · 2026-11-26*
+*小方工作室 · Penna · 构建与验收 · 0.5.0 · 2026-11-27*
 
 
 

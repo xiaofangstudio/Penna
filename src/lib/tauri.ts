@@ -1,9 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
-import type { PageSettings } from "./model";
+import type { CommentThread, PageSettings } from "./model";
 
 export type LoadedPackage = {
   document: JSONContent;
   page: Partial<PageSettings> | null;
+  comments: { threads?: CommentThread[] } | null;
   title: string;
   path: string;
   text: string;
@@ -47,9 +48,10 @@ export async function savePackage(
   path: string,
   document: JSONContent,
   page: PageSettings,
+  comments: CommentThread[],
 ): Promise<SaveResult> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<SaveResult>("save_package", { path, document, page });
+  return invoke<SaveResult>("save_package", { path, document, page, comments: { threads: comments } });
 }
 
 export async function importDocx(path: string): Promise<DocxImport> {
@@ -103,4 +105,25 @@ export async function pickSavePath(title: string): Promise<string | null> {
     filters: [{ name: "Penna 文档", extensions: ["penna"] }],
   });
   return typeof selected === "string" ? selected : null;
+}
+
+export async function pickExportPath(title: string, extension: string, label: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const selected = await save({
+    title: `导出 ${label}`,
+    defaultPath: `${title || "未命名文档"}.${extension}`,
+    filters: [{ name: label, extensions: [extension] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function writeTextFile(path: string, text: string): Promise<SaveResult> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<SaveResult>("write_text_file", { path, text });
+}
+
+export async function exportPdf(path: string, html: string): Promise<SaveResult> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<SaveResult>("pdf_export", { path, html });
 }

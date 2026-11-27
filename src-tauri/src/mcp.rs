@@ -116,6 +116,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "penna_read_text" => read_text(arguments),
         "penna_word_count" => word_count(arguments),
         "penna_validate_package" => validate(arguments),
+        "penna_comments_list" => comments_list(arguments),
         "penna_docx_import" => docx_import(arguments),
         "penna_docx_export" => docx_export(arguments),
         _ => Err(format!("未知工具：{name}")),
@@ -134,6 +135,15 @@ fn path_argument(arguments: &Value) -> Result<String, String> {
 fn info(arguments: &Value) -> Result<Value, String> {
     let package = read_package(&path_argument(arguments)?)?;
     let (words, chars) = count_words(&package.text);
+    let threads = package
+        .comments
+        .as_ref()
+        .and_then(|value| value.get("threads"))
+        .and_then(Value::as_array);
+    let total_comments = threads.map(Vec::len).unwrap_or(0);
+    let unresolved = threads
+        .map(|items| items.iter().filter(|item| item.get("resolved").and_then(Value::as_bool) != Some(true)).count())
+        .unwrap_or(0);
     Ok(json!({
         "path": package.path.to_string_lossy(),
         "title": package.title,
@@ -141,6 +151,8 @@ fn info(arguments: &Value) -> Result<Value, String> {
         "words": words,
         "chars": chars,
         "paragraphs": count_nodes(&package.document, "paragraph"),
+        "comments": total_comments,
+        "unresolvedComments": unresolved,
     }))
 }
 
@@ -197,6 +209,29 @@ fn validate(arguments: &Value) -> Result<Value, String> {
         "issues": issues,
         "title": package.title,
         "path": package.path.to_string_lossy(),
+    }))
+}
+
+fn comments_list(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let threads = package
+        .comments
+        .as_ref()
+        .and_then(|value| value.get("threads"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let unresolved = threads.iter().filter(|item| item.get("resolved").and_then(Value::as_bool) != Some(true)).count();
+    let replies = threads
+        .iter()
+        .map(|item| item.get("replies").and_then(Value::as_array).map(Vec::len).unwrap_or(0))
+        .sum::<usize>();
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "threads": threads,
+        "total": threads.len(),
+        "unresolved": unresolved,
+        "replies": replies,
     }))
 }
 
@@ -296,6 +331,15 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "penna_validate_package",
             "description": "校验 .penna 目录包结构：document.json、page.json、纸张尺寸与 content 数组。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_comments_list",
+            "description": "读取 .penna 的批注线程：引用文字、批注正文、解决状态、时间与回复；只读。",
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },

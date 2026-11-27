@@ -3,13 +3,13 @@ import path from "node:path";
 import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
-const out = path.join(root, "review-0.4.0");
+const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.4.0");
 const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9449";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const source = path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
+const source = process.env.PENNA_SOURCE || path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
 const exported = path.join(out, "M3-M1-export.docx");
-const degraded = path.join(out, "M3-降级样本.docx");
+const degraded = process.env.PENNA_DEGRADE || path.join(root, "review-0.4.0", "M3-降级样本.docx");
 const packagePath = path.join(out, "M3-导入.penna");
 
 const browser = await puppeteer.connect({ browserURL: cdp, defaultViewport: null });
@@ -31,7 +31,7 @@ await sleep(1200);
 await page.waitForFunction(() => window.__penna.editor.pages() >= 3, { timeout: 30000 });
 
 await page.evaluate(() => {
-  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "docx 导入 / 导出");
+  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出 / 打印");
   if (button instanceof HTMLElement) button.click();
 });
 await page.waitForSelector(".docx-menu", { timeout: 5000 });
@@ -108,7 +108,7 @@ if (reopened.state.title !== "M3-导入") throw new Error(".penna 重开标题�
 await page.setViewport({ width: 900, height: 620, deviceScaleFactor: 1 });
 await sleep(300);
 await page.evaluate(() => {
-  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "docx 导入 / 导出");
+  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出 / 打印");
   if (button instanceof HTMLElement) button.click();
 });
 await page.waitForSelector(".docx-menu", { timeout: 5000 });

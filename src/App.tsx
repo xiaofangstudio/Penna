@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
-import { A4_PAGE, EMPTY_DOCUMENT, countText, loadRecent, rememberRecent, titleFromPath, type DocumentPackage, type PageSettings, type RecentDocument } from "./lib/model";
-import { exportDocx, importDocx, loadPackage, pickDocxOpenPath, pickDocxSavePath, pickOpenPath, pickSavePath, savePackage, type Degradation } from "./lib/tauri";
+import { A4_PAGE, EMPTY_DOCUMENT, countText, loadRecent, rememberRecent, titleFromPath, type CommentThread, type DocumentPackage, type PageSettings, type RecentDocument } from "./lib/model";
+import { exportDocx, exportPdf, importDocx, loadPackage, pickDocxOpenPath, pickDocxSavePath, pickExportPath, pickOpenPath, pickSavePath, savePackage, writeTextFile, type Degradation } from "./lib/tauri";
+import { documentToMarkdown } from "./lib/markdown";
 import { Splash } from "./components/Splash";
 import { Welcome } from "./components/Welcome";
 import { DocEditor, type EditorHandle } from "./components/DocEditor";
@@ -18,6 +19,7 @@ const freshDocument = (): DocumentPackage => ({
   page: A4_PAGE,
   title: "未命名文档",
   path: null,
+  comments: [],
 });
 
 export function App() {
@@ -31,11 +33,13 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [focusEnd, setFocusEnd] = useState(false);
   const [docKey, setDocKey] = useState(0);
+  const [comments, setComments] = useState<CommentThread[]>([]);
   const [leaveIntent, setLeaveIntent] = useState<LeaveIntent>(null);
   const [docxNotice, setDocxNotice] = useState<DocxNotice | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const editorRef = useRef<EditorHandle>(null);
   const documentRef = useRef(document);
+  const commentsRef = useRef<CommentThread[]>([]);
   const autosaveTimer = useRef<number | null>(null);
   const lastAutoSave = useRef(0);
 
@@ -74,6 +78,8 @@ export function App() {
 
   const createDocument = () => {
     setDocument(freshDocument());
+    setComments([]);
+    commentsRef.current = [];
     setDocKey((key) => key + 1);
     setDirty(false);
     setSaveState("idle");
@@ -89,13 +95,17 @@ export function App() {
     try {
       const loaded = await loadPackage(path);
       const page: PageSettings = { ...A4_PAGE, ...(loaded.page ?? {}) };
+      const threads = Array.isArray(loaded.comments?.threads) ? loaded.comments!.threads! : [];
       const next: DocumentPackage = {
         document: loaded.document ?? EMPTY_DOCUMENT,
         page,
         title: loaded.title || titleFromPath(path),
         path: loaded.path || path,
+        comments: threads,
       };
       setDocument(next);
+      setComments(threads);
+      commentsRef.current = threads;
       setDocKey((key) => key + 1);
       setDirty(false);
       setSaveState("idle");
@@ -130,9 +140,12 @@ export function App() {
         page,
         title: loaded.title || titleFromPath(path),
         path: null,
+        comments: [],
       };
       setDocument(next);
       documentRef.current = next;
+      setComments([]);
+      commentsRef.current = [];
       setDocKey((key) => key + 1);
       setDirty(true);
       setSaveState("idle");
@@ -172,12 +185,21 @@ export function App() {
     setError(null);
     try {
       const result = await exportDocx(path, editorRef.current.getJSON(), documentRef.current.page);
-      if (result.warnings.length > 0) {
-        const total = result.warnings.reduce((sum, item) => sum + item.count, 0);
+      const commentCount = commentsRef.current.length;
+      const warnings = [...result.warnings];
+      if (commentCount > 0) {
+        warnings.push({
+          kind: "批注",
+          count: commentCount,
+          detail: "批注只保存在 .penna，docx 不写入批注线程与正文标记",
+        });
+      }
+      if (warnings.length > 0) {
+        const total = warnings.reduce((sum, item) => sum + item.count, 0);
         setDocxNotice({
-          title: `docx 已导出 · ${total} 项已降级`,
+          title: commentCount > 0 ? `docx 已导出 · ${total} 处按说明处理` : `docx 已导出 · ${total} 项已降级`,
           intro: "以下内容超出 Penna 的 docx 导出保真范围，已按说明处理；其余样式、表格、图片、页眉页脚已写入。",
-          items: result.warnings,
+          items: warnings,
         });
       } else {
         setFlash(`已导出 ${titleFromPath(path)} · ${result.bytes} B`);
@@ -205,9 +227,9 @@ export function App() {
       const content = editorRef.current.getJSON();
       const text = editorRef.current.getText();
       const stats = countText(text);
-      const result = await savePackage(path, content, documentRef.current.page);
+      const result = await savePackage(path, content, documentRef.current.page, commentsRef.current);
       const title = titleFromPath(result.path);
-      const next = { ...documentRef.current, path: result.path, title };
+      const next = { ...documentRef.current, path: result.path, title, comments: commentsRef.current };
       setDocument(next);
       documentRef.current = next;
       setDirty(false);
@@ -229,6 +251,13 @@ export function App() {
   const handleChange = () => {
     setDirty(true);
     setSaveState((state) => (state === "saving" ? state : "idle"));
+  };
+
+  const handleCommentsChange = (next: CommentThread[]) => {
+    setComments(next);
+    commentsRef.current = next;
+    setDocument((current) => ({ ...current, comments: next }));
+    handleChange();
   };
 
   const handlePageChange = (page: PageSettings) => {
@@ -269,6 +298,75 @@ export function App() {
   const handleImportDocx = () => guard(() => void importDocxDialog());
   const handleExportDocx = () => void exportDocxAt();
 
+  const noticeForExport = (kind: string) => {
+    const pending = commentsRef.current.filter((item) => !item.resolved).length;
+    setFlash(pending ? `已导出 ${kind} · ${pending} 条未解决批注未随文导出` : `已导出 ${kind}`);
+  };
+
+  const exportPageAt = async (kind: "PDF" | "HTML", extension: "pdf" | "html") => {
+    if (!editorRef.current) return;
+    const html = editorRef.current.getPageHtml();
+    if (!html) {
+      setError("当前文档无法生成分页结果。");
+      return;
+    }
+    const path = await pickExportPath(documentRef.current.title, extension, kind);
+    if (!path) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (kind === "PDF") await exportPdf(path, html);
+      else await writeTextFile(path, html);
+      noticeForExport(kind);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportMarkdownAt = async () => {
+    if (!editorRef.current) return;
+    const json = editorRef.current.getJSON();
+    const text = documentToMarkdown(json, documentRef.current.title);
+    const path = await pickExportPath(documentRef.current.title, "md", "Markdown");
+    if (!path) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await writeTextFile(path, text);
+      noticeForExport("Markdown");
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const printDocument = () => {
+    if (!editorRef.current) return;
+    const html = editorRef.current.getPageHtml();
+    if (!html) {
+      setError("当前文档无法生成打印分页。");
+      return;
+    }
+    const frame = globalThis.document.createElement("iframe");
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none;";
+    frame.onload = () => {
+      window.setTimeout(() => {
+        try {
+          frame.contentWindow?.focus();
+          frame.contentWindow?.print();
+        } finally {
+          window.setTimeout(() => frame.remove(), 1200);
+        }
+      }, 260);
+    };
+    frame.srcdoc = html;
+    globalThis.document.body.appendChild(frame);
+  };
+
   const handleBack = () => guard(() => setPhase("welcome"));
   const handleOpenFromEditor = () => guard(() => void openDialog());
 
@@ -301,6 +399,27 @@ export function App() {
       docxNotice: () => docxNotice,
       dismissDocxNotice: () => setDocxNotice(null),
       back: () => handleBack(),
+      comments: {
+        add: (body: string) => editorRef.current?.addComment(body) ?? false,
+        select: (id: string) => editorRef.current?.selectComment(id) ?? false,
+        marks: () => editorRef.current?.commentMarks() ?? [],
+        threads: () => commentsRef.current,
+        selection: () => editorRef.current?.selectionText() ?? "",
+      },
+      exportHtml: () => editorRef.current?.getPageHtml() ?? "",
+      exportMarkdown: () => documentToMarkdown(editorRef.current?.getJSON() ?? freshDocument().document, documentRef.current.title),
+      exportHtmlTo: async (target: string) => {
+        const html = editorRef.current?.getPageHtml() ?? "";
+        if (!html) return null;
+        return writeTextFile(target, html);
+      },
+      exportPdfTo: async (target: string) => {
+        const html = editorRef.current?.getPageHtml() ?? "";
+        if (!html) return null;
+        return exportPdf(target, html);
+      },
+      exportMarkdownTo: async (target: string) =>
+        writeTextFile(target, documentToMarkdown(editorRef.current?.getJSON() ?? freshDocument().document, documentRef.current.title)),
       editor: {
         setText: (text: string) => editorRef.current?.setText(text),
         setDocument: (json: JSONContent) => editorRef.current?.setDocument(json),
@@ -345,16 +464,22 @@ export function App() {
           document={document.document}
           page={document.page}
           title={document.title}
+          comments={comments}
           dirty={dirty}
           saveState={saveState}
           savedAt={savedAt}
           focusEnd={focusEnd}
           onChange={handleChange}
+          onCommentsChange={handleCommentsChange}
           onPageChange={handlePageChange}
           onSave={() => void persist()}
           onOpen={handleOpenFromEditor}
           onImportDocx={handleImportDocx}
           onExportDocx={handleExportDocx}
+          onExportPdf={() => void exportPageAt("PDF", "pdf")}
+          onExportHtml={() => void exportPageAt("HTML", "html")}
+          onExportMarkdown={() => void exportMarkdownAt()}
+          onPrint={printDocument}
           onBack={handleBack}
         />
       )}

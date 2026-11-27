@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const exe = process.env.PENNA_EXE || path.join(root, "src-tauri", "target", "debug", "penna.exe");
 const review = process.env.PENNA_REVIEW_DIR || path.join(root, "review-m0");
-const sample = process.env.PENNA_SAMPLE || path.join(review, "M0-E2E.penna");
+const sample = process.env.PENNA_SAMPLE || path.join(root, "review-0.5.0", "regression", "M1-E2E.penna");
 assert.ok(fs.existsSync(exe), `缺少 ${exe}`);
 assert.ok(fs.existsSync(sample), `缺少 ${sample}，先跑 e2e-m0.mjs`);
 
@@ -55,17 +55,17 @@ const log = (line) => {
 const initialized = await rpc("initialize", {
   protocolVersion: "2025-06-18",
   capabilities: {},
-  clientInfo: { name: "penna-e2e", version: "0.4.0" },
+  clientInfo: { name: "penna-e2e", version: "0.5.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "0.4.0");
+assert.equal(initialized.result?.serverInfo?.version, "0.5.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
 
 const catalog = await rpc("tools/list", {});
 const names = catalog.result.tools.map((tool) => tool.name);
-assert.deepEqual(names.sort(), ["penna_docx_export", "penna_docx_import", "penna_info", "penna_read_text", "penna_validate_package", "penna_word_count"]);
+assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_read_text", "penna_validate_package", "penna_word_count"]);
 for (const tool of catalog.result.tools) {
   assert.equal(tool.inputSchema.type, "object");
   assert.ok(tool.inputSchema.required.includes("path"));
@@ -78,8 +78,9 @@ const call = async (name, args) => {
   return JSON.parse(response.result.content[0].text);
 };
 
+const expectedTitle = path.basename(sample).replace(/\.penna$/, "");
 const info = await call("penna_info", { path: sample });
-assert.equal(info.title, "M1-E2E");
+assert.equal(info.title, expectedTitle);
 assert.ok(info.words > 1000, `字数异常 ${info.words}`);
 assert.ok(info.chars >= info.words);
 assert.ok(info.paragraphs >= 27, `段落数异常 ${info.paragraphs}`);
@@ -107,6 +108,16 @@ const validation = await call("penna_validate_package", { path: sample });
 assert.equal(validation.ok, true);
 assert.deepEqual(validation.issues, []);
 log(`penna_validate_package OK · ${validation.title} · issues=0`);
+
+const commentsSample = process.env.PENNA_COMMENTS || path.join(root, "review-0.5.0", "M4-批注.penna");
+if (fs.existsSync(commentsSample)) {
+  const comments = await call("penna_comments_list", { path: commentsSample });
+  assert.equal(comments.total, 2);
+  assert.equal(comments.unresolved, 1);
+  assert.equal(comments.replies, 1);
+  assert.ok(comments.threads.some((thread) => thread.resolved === true));
+  log(`penna_comments_list OK · ${comments.total} 条 · 待处理 ${comments.unresolved} · 回复 ${comments.replies}`);
+}
 
 const docxSample = process.env.PENNA_DOCX || path.join(review, "M3-M1-export.docx");
 assert.ok(fs.existsSync(docxSample), `缺少 ${docxSample}`);

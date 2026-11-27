@@ -31,7 +31,25 @@ export type DocumentPackage = {
   page: PageSettings;
   title: string;
   path: string | null;
+  comments: CommentThread[];
 };
+
+export type CommentReply = {
+  id: string;
+  body: string;
+  createdAt: number;
+};
+
+export type CommentThread = {
+  id: string;
+  quote: string;
+  body: string;
+  resolved: boolean;
+  createdAt: number;
+  replies: CommentReply[];
+};
+
+export const EMPTY_COMMENTS: CommentThread[] = [];
 
 export type RecentDocument = {
   path: string;

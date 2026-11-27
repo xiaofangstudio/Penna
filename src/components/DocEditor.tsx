@@ -17,15 +17,18 @@ import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
 import TableCell from "@tiptap/extension-table-cell";
 import type { PageMetrics, PageSettings } from "../lib/model";
-import { countText, MM_TO_PX, pageMetrics } from "../lib/model";
+import { countText, MM_TO_PX, pageMetrics, type CommentThread } from "../lib/model";
 import { PageGaps } from "../editor/PageGaps";
 import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
 import { DocToc, type TocItem } from "../editor/DocToc";
+import { DocComment } from "../editor/DocComment";
+import { buildPageHtml } from "../editor/pageHtml";
 import { Typography } from "../editor/Typography";
 import { PennaMark } from "./BrandMark";
 import { FormatBar } from "./FormatBar";
 import { PagePanel } from "./PagePanel";
+import { CommentsPanel } from "./CommentsPanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -38,6 +41,11 @@ export type EditorHandle = {
   insertToc: () => string;
   refreshToc: () => string;
   tocInfo: () => { count: number; items: TocItem[] };
+  addComment: (body: string) => boolean;
+  selectComment: (id: string) => boolean;
+  commentMarks: () => { id: string; resolved: boolean }[];
+  selectionText: () => string;
+  getPageHtml: () => string;
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -46,16 +54,22 @@ type Props = {
   document: JSONContent;
   page: PageSettings;
   title: string;
+  comments: CommentThread[];
   dirty: boolean;
   saveState: SaveState;
   savedAt: number | null;
   focusEnd?: boolean;
   onChange: () => void;
+  onCommentsChange: (next: CommentThread[]) => void;
   onPageChange: (page: PageSettings) => void;
   onSave: () => void;
   onOpen: () => void;
   onImportDocx: () => void;
   onExportDocx: () => void;
+  onExportPdf: () => void;
+  onExportHtml: () => void;
+  onExportMarkdown: () => void;
+  onPrint: () => void;
   onBack: () => void;
 };
 
@@ -108,6 +122,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [styleOpen, setStyleOpen] = useState(false);
   const [pageOpen, setPageOpen] = useState(false);
   const [docxOpen, setDocxOpen] = useState(false);
+  const [commentOpen, setCommentOpen] = useState(false);
+  const [activeComment, setActiveComment] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
   const [tocNotice, setTocNotice] = useState("");
@@ -141,6 +157,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       TableCell,
       DocImage.configure({ allowBase64: true, HTMLAttributes: { class: "doc-image" } }),
       DocToc,
+      DocComment,
       Placeholder.configure({ placeholder: "从这里开始写……" }),
       PageGaps,
     ],
@@ -153,6 +170,11 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       },
       handleClick(view, _pos, event) {
         const target = event.target as HTMLElement | null;
+        const comment = target?.closest<HTMLElement>("[data-comment-id]");
+        if (comment) {
+          setActiveComment(comment.dataset.commentId ?? null);
+          setCommentOpen(true);
+        }
         const row = target?.closest<HTMLElement>(".doc-toc-row");
         if (!row) return false;
         const ordinal = Number(row.dataset.tocOrdinal);
@@ -276,6 +298,94 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     syncTocNumbers();
   };
 
+  const commentRanges = (id?: string) => {
+    const ranges: { from: number; to: number; mark: { attrs: Record<string, unknown> } }[] = [];
+    if (!editor) return ranges;
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isText) return;
+      const mark = node.marks.find((item) => item.type.name === "comment" && (!id || item.attrs.commentId === id));
+      if (mark) ranges.push({ from: pos, to: pos + node.nodeSize, mark: mark as unknown as { attrs: Record<string, unknown> } });
+    });
+    return ranges;
+  };
+
+  const updateCommentMarks = (id: string, resolved?: boolean, remove = false) => {
+    if (!editor) return;
+    const type = editor.schema.marks.comment;
+    if (!type) return;
+    const tr = editor.state.tr;
+    let touched = false;
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isText) return;
+      const mark = node.marks.find((item) => item.type.name === "comment" && item.attrs.commentId === id);
+      if (!mark) return;
+      tr.removeMark(pos, pos + node.nodeSize, type);
+      if (!remove) tr.addMark(pos, pos + node.nodeSize, type.create({ ...mark.attrs, resolved: Boolean(resolved) }));
+      touched = true;
+    });
+    if (touched) editor.view.dispatch(tr);
+  };
+
+  const addComment = (body: string) => {
+    if (!editor) return false;
+    const { from, to, empty } = editor.state.selection;
+    if (empty) {
+      showTocNotice("先选中一段文字，再写批注。");
+      return false;
+    }
+    if (editor.isActive("comment")) {
+      showTocNotice("这段文字已经有批注了，先在右侧处理旧批注。");
+      return false;
+    }
+    const quote = editor.state.doc.textBetween(from, to, " ").trim();
+    if (!quote) return false;
+    const id = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    editor.chain().focus().setMark("comment", { commentId: id, resolved: false }).run();
+    props.onCommentsChange([
+      { id, quote, body: body.trim(), resolved: false, createdAt: Date.now(), replies: [] },
+      ...props.comments,
+    ]);
+    setActiveComment(id);
+    setCommentOpen(true);
+    return true;
+  };
+
+  const selectComment = (id: string) => {
+    if (!editor) return false;
+    const ranges = commentRanges(id);
+    if (ranges.length === 0) return false;
+    const from = ranges[0].from;
+    const to = ranges[ranges.length - 1].to;
+    const selection = TextSelection.create(editor.state.doc, from, to);
+    editor.view.dispatch(editor.state.tr.setSelection(selection));
+    setActiveComment(id);
+    setCommentOpen(true);
+    requestAnimationFrame(() => {
+      const target = editor.view.dom.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(id)}"]`);
+      target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    return true;
+  };
+
+  const commentMarks = () => {
+    const seen = new Map<string, boolean>();
+    if (!editor) return [];
+    editor.state.doc.descendants((node) => {
+      if (!node.isText) return;
+      node.marks.forEach((mark) => {
+        if (mark.type.name !== "comment" || !mark.attrs.commentId) return;
+        seen.set(String(mark.attrs.commentId), Boolean(mark.attrs.resolved));
+      });
+    });
+    return [...seen.entries()].map(([id, resolved]) => ({ id, resolved }));
+  };
+
+  const selectionText = () => {
+    if (!editor) return "";
+    const { from, to, empty } = editor.state.selection;
+    return empty ? "" : editor.state.doc.textBetween(from, to, " ").trim();
+  };
+
   useImperativeHandle(ref, () => ({
     getJSON: () => (editor ? editor.getJSON() : initialDocument),
     getText: () => (editor ? editor.getText() : ""),
@@ -322,6 +432,21 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       return currentToc().count > 0 ? "updated" : "none";
     },
     tocInfo: () => currentToc(),
+    addComment,
+    selectComment,
+    commentMarks,
+    selectionText,
+    getPageHtml: () => {
+      if (!editor) return "";
+      const result = paginate(editor, metrics);
+      return buildPageHtml({
+        root: editor.view.dom,
+        page,
+        pages: result.pages,
+        blockPages: result.blockPages,
+        title: props.title,
+      });
+    },
   }));
 
   const repaginate = useCallback(() => {
@@ -418,6 +543,15 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   }, [docxOpen]);
 
   useEffect(() => {
+    if (!commentOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCommentOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [commentOpen]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       if (event.key.toLowerCase() === "s") {
@@ -427,6 +561,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       if (event.key.toLowerCase() === "o") {
         event.preventDefault();
         props.onOpen();
+      }
+      if (event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        props.onPrint();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -486,6 +624,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   };
 
   void tick;
+  const selectedText = selectionText();
+  const openComments = props.comments.filter((item) => !item.resolved).length;
 
   const footerAlign = page.pageNumberAlign === "left" ? "flex-start" : page.pageNumberAlign === "right" ? "flex-end" : "center";
   const headerTop = Math.max(14, metrics.marginY - 28);
@@ -560,19 +700,48 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           <button className="icon-btn" onClick={handleToc} title="插入或更新目录">
             <Icon name="toc" />
           </button>
-          <button className={`icon-btn${pageOpen ? " active" : ""}`} onClick={() => setPageOpen((open) => !open)} title="页面设置">
+          <button
+            className={`icon-btn${pageOpen ? " active" : ""}`}
+            onClick={() => {
+              setPageOpen((open) => !open);
+              setCommentOpen(false);
+              setDocxOpen(false);
+            }}
+            title="页面设置"
+          >
             <Icon name="page" />
+          </button>
+          <button
+            className={`icon-btn comment-btn${commentOpen ? " active" : ""}`}
+            onClick={() => {
+              setCommentOpen((open) => !open);
+              setPageOpen(false);
+              setDocxOpen(false);
+            }}
+            title="批注"
+          >
+            <Icon name="comment" />
+            {openComments > 0 ? <span className="comment-count">{openComments}</span> : null}
           </button>
         </div>
 
         <div className="doc-right">
           <span className="word-chip">{words} 字</span>
           <div className="docx-switch">
-            <button className={`icon-btn${docxOpen ? " active" : ""}`} onClick={() => setDocxOpen((open) => !open)} title="docx 导入 / 导出">
+            <button
+              className={`icon-btn${docxOpen ? " active" : ""}`}
+              onClick={() => {
+                setDocxOpen((open) => !open);
+                setCommentOpen(false);
+                setPageOpen(false);
+              }}
+              title="导出 / 打印"
+            >
               <Icon name="file" />
             </button>
             {docxOpen ? (
-              <div className="docx-menu" role="menu">
+              <div className="docx-menu export-menu" role="menu">
+                <span className="menu-label">Word</span>
                 <button
                   onClick={() => {
                     setDocxOpen(false);
@@ -589,7 +758,44 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                   }}
                 >
                   <strong>导出 docx</strong>
-                  <small>保真范围：样式 / 表格 / 图片 / 页眉页脚</small>
+                  <small>样式 / 表格 / 图片 / 页眉页脚</small>
+                </button>
+                <span className="menu-label">发布与打印</span>
+                <button
+                  onClick={() => {
+                    setDocxOpen(false);
+                    props.onExportPdf();
+                  }}
+                >
+                  <strong>导出 PDF</strong>
+                  <small>按纸面分页，含页眉页脚</small>
+                </button>
+                <button
+                  onClick={() => {
+                    setDocxOpen(false);
+                    props.onExportHtml();
+                  }}
+                >
+                  <strong>导出 HTML</strong>
+                  <small>单文件，样式与分页保留</small>
+                </button>
+                <button
+                  onClick={() => {
+                    setDocxOpen(false);
+                    props.onExportMarkdown();
+                  }}
+                >
+                  <strong>导出 Markdown</strong>
+                  <small>纯文本结构，页面信息丢失</small>
+                </button>
+                <button
+                  onClick={() => {
+                    setDocxOpen(false);
+                    props.onPrint();
+                  }}
+                >
+                  <strong>打印</strong>
+                  <small>调用系统打印，按纸面分页</small>
                 </button>
               </div>
             ) : null}
@@ -690,6 +896,34 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           onApply={(next) => {
             props.onPageChange(next);
             setPageOpen(false);
+          }}
+        />
+      ) : null}
+      {commentOpen ? (
+        <CommentsPanel
+          comments={props.comments}
+          selectedText={selectedText}
+          activeId={activeComment}
+          onClose={() => setCommentOpen(false)}
+          onAdd={(body) => addComment(body)}
+          onSelect={(id) => selectComment(id)}
+          onReply={(id, body) => {
+            props.onCommentsChange(
+              props.comments.map((item) =>
+                item.id === id
+                  ? { ...item, replies: [...item.replies, { id: `r-${Date.now().toString(36)}`, body, createdAt: Date.now() }] }
+                  : item,
+              ),
+            );
+          }}
+          onResolve={(id, resolved) => {
+            updateCommentMarks(id, resolved);
+            props.onCommentsChange(props.comments.map((item) => (item.id === id ? { ...item, resolved } : item)));
+          }}
+          onDelete={(id) => {
+            updateCommentMarks(id, undefined, true);
+            props.onCommentsChange(props.comments.filter((item) => item.id !== id));
+            setActiveComment((current) => (current === id ? null : current));
           }}
         />
       ) : null}
