@@ -32,7 +32,8 @@ type IconName =
   | "eraser"
   | "toc"
   | "comment"
-  | "printer";
+  | "printer"
+  | "search";
 
 const paths: Record<IconName, ReactNode> = {
   plus: (
@@ -219,6 +220,12 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M7 9V4.5h10V9" />
       <path d="M5.5 9h13a2 2 0 0 1 2 2v5h-3v3h-11v-3h-3v-5a2 2 0 0 1 2-2z" />
       <path d="M7 16.5h10v3.5H7z" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="5.5" />
+      <path d="M15 15l5 5" />
     </>
   ),
 };

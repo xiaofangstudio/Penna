@@ -1,0 +1,18 @@
+{
+  "footer": "第  页 / 共  页",
+  "header": null,
+  "heightMm": 297,
+  "marginBottom": 25,
+  "marginBottomMm": 20,
+  "marginLeft": 25,
+  "marginLeftMm": 25,
+  "marginRight": 25,
+  "marginRightMm": 25,
+  "marginTop": 25,
+  "marginTopMm": 20,
+  "pageNumberAlign": "center",
+  "paper": "A4",
+  "showPageNumber": true,
+  "showRuler": true,
+  "widthMm": 210
+}

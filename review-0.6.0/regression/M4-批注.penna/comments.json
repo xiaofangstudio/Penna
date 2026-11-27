@@ -1,0 +1,26 @@
+{
+  "threads": [
+    {
+      "body": "这里的表格要不要补一列备注？",
+      "createdAt": 1795756658250,
+      "id": "c-mwyj5dft-as0bv",
+      "quote": "五、字符样式",
+      "replies": [],
+      "resolved": false
+    },
+    {
+      "body": "这一段的开头可以再压缩一句，避免和下文重复。",
+      "createdAt": 1795756656090,
+      "id": "c-mwyj5brt-ytxvs",
+      "quote": "四、块级样式",
+      "replies": [
+        {
+          "body": "已确认，下版补上备注列。",
+          "createdAt": 1795756659282,
+          "id": "r-mwyj5e8i"
+        }
+      ],
+      "resolved": true
+    }
+  ]
+}

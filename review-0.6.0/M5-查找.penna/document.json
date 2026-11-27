@@ -1,0 +1,17 @@
+{
+  "content": [
+    {
+      "attrs": {
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "W sword word2 W.",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "type": "doc"
+}

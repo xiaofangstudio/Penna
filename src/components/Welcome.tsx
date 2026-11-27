@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import type { RecentDocument } from "../lib/model";
 import { formatTime } from "../lib/model";
 import { PennaMark } from "./BrandMark";
@@ -36,7 +37,7 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: P
         </div>
         <div className="welcome-bar-right">
           <span className="suite-chip">Papyra · 三之三</span>
-          <span className="version-chip">v0.1.0</span>
+          <span className="version-chip">v{version}</span>
         </div>
       </header>
 

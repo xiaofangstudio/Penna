@@ -3,7 +3,7 @@ import path from "node:path";
 import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
-const out = path.join(root, "review-0.5.0");
+const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.5.0");
 const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9449";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

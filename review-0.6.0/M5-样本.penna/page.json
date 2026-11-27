@@ -1,0 +1,11 @@
+{
+  "footer": "第 {page} 页 / 共 {pages} 页",
+  "header": "",
+  "heightMm": 297,
+  "marginBottomMm": 20,
+  "marginLeftMm": 25,
+  "marginRightMm": 25,
+  "marginTopMm": 20,
+  "paper": "A4",
+  "widthMm": 210
+}

@@ -313,6 +313,60 @@ Start-Process '...\install-smoke\uninstall.exe' -ArgumentList '/S' -Wait
 
 GitHub Release 需要 git remote 与仓库级授权；FangBox 需要上传入口与凭据。二者当前未配置，发布材料已备好。
 
+### 8.12 0.6.0 查找替换
+
+```powershell
+# 构建前先改 4 个版本位
+npm version 0.6.0 --no-git-tag-version
+# src-tauri/Cargo.toml 的 version、src-tauri/tauri.conf.json 的 version 同步改 0.6.0
+
+npm run build
+cargo test --manifest-path src-tauri\Cargo.toml
+npm run tauri build
+```
+
+release 启动与验收：
+
+```powershell
+Copy-Item src-tauri\target\release\penna.exe .\Penna.exe -Force
+Copy-Item src-tauri\target\release\bundle\nsis\Penna_0.6.0_x64-setup.exe . -Force
+
+$env:WEBVIEW2_USER_DATA_FOLDER='...\Penna\review-0.6.0\webview-release'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9466'
+Start-Process .\Penna.exe
+
+$env:PENNA_CDP='9466'                        # M0 / M1 用裸端口
+$env:PENNA_REVIEW_DIR='...\review-0.6.0\regression'
+node scripts\e2e-m0.mjs
+node scripts\e2e-m1.mjs
+$env:PENNA_CDP='http://127.0.0.1:9466'
+node scripts\m2-e2e.mjs
+node scripts\m3-e2e.mjs
+node scripts\m4-e2e.mjs
+node scripts\m5-e2e.mjs
+
+$env:PENNA_EXE='...\Penna.exe'
+node scripts\mcp-smoke.mjs
+```
+
+M5 脚本不能直接打开 `review-0.2.0/release/M1-E2E.penna` 后编辑。脚本先把样本目录逐文件复制到 `review-0.6.0/M5-查找.penna`，打开副本再改；真实样本截图另复制为 `M5-样本.penna`。Node `fs.cpSync` 在本机对中文目标名会写坏目录名，复制函数必须用 `mkdirSync` + `copyFileSync` 逐层复制。
+
+截图：`950-find-active.png`（1280 真实样本第 2 / 26 处）、`951-find-900.png`（900 宽面板）、`952-welcome.png`（0.6.0 欢迎页）。日志：`m5-e2e-release.txt`、`m5-e2e-dev.txt`、`mcp-test.txt`、`rust-test.txt`、`build-release.log`、`build-frontend.log`、`regression/`。
+
+### 8.13 0.6.0 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,216,320 B | `2B45B6054B3A9301DDC74BF3918EB6F42DD87642E08B9A3683B28D3BA4613386` |
+| `Penna_0.6.0_x64-setup.exe` | 1,529,842 B | `41C92B6762E672AC409E5420D6449C582AED105DF623C13D0211AC9D987977EC` |
+| `Penna-0.6.0-portable-win64.zip` | 1,840,822 B | `74819756D2D2DD38196CB771D33FCF4515FD727A70CBAC2B02CBDC05D7A67C2E` |
+
+便携版含 `Penna.exe`、`LICENSE`、`release-0.6.0.sha256`、`release-notes-0.6.0.md`；解压后 exe 哈希与发布件一致。
+
+NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 4,216,320 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；FileVersion / ProductVersion 均 `0.6.0`。卸载退出码 0，目录删除，HKCU Uninstall 无残留。安装版 exe 因 NSIS 写入 bundle 信息，哈希为 `A03CE8814E0BC27996C85B2DA757587574F0516D1BBF19551A5FF70197D34897`，与便携版不同。
+
+记录在 `review-0.6.0/install-smoke.txt`。安装包与 exe 均 `NotSigned`；外部 GitHub / FangBox 发布仍未执行。
+
 ## 九 踩坑记录
 
 1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
@@ -335,10 +389,15 @@ GitHub Release 需要 git remote 与仓库级授权；FangBox 需要上传入口
 18. **批注 E2E 会污染样本**：打开 `M1-E2E.penna` 后直接加批注，1.4 秒自动保存会写回原样本，下一次跑就把“2 条待处理”当初始状态。M4 脚本先 `saveTo` 新包，再加批注。
 19. **右键菜单截图别抢动画**：菜单 `menu-in` 0.16 秒，动画中截图会透出下面的标尺刻度，像层级错乱；等 260ms 再截。
 20. **批注不写 docx 必须显式说**：正文 Mark 和线程都只存 `.penna`，docx 导出若静默丢弃会被当成 bug；现在只要存在批注就追加“批注 · N 处”降级项。
+21. **文本位置要从 1 起算**：`node.descendants` 的 `childPos` 对首文本从 0 开始；若 `from = pos + childPos`，首段命中 `{0,5}`，替换会少删一个字符得到 `quilla`。必须 `from = pos + childPos + 1`。
+22. **中文目标名复制不可靠**：Node `fs.cpSync(src, 'M5-查找.penna')` 在本机会把目标名写成乱码（UTF-8 字节被按旧编码解），随后打开报“文档包不存在”。用 `mkdirSync` 建目录、`copyFileSync` 逐文件复制，或直接用 PowerShell `Copy-Item`。
+23. **查找 E2E 也会污染样本**：打开 M1 样本后直接 `setText`，1.4 秒自动保存即写回源包。所有查找用例先复制样本，打开副本；真实样本只读打开，不编辑。
 
 ## 十 已知边界
 
-- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐。
+- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐；查找替换在 0.6.0 补齐。
+- 查找替换只做纯文本，不支持正则 / 通配符 / 段落格式 / 批注 / 页眉页脚 / 目录 / 图片内文字；不跨段或跨单元格；无“区分大小写”开关。
+- 替换文字继承插入位置样式，不保留被替换文字原有的粗体、颜色等字符样式。
 - 批注锚在正文文字上，删除或大段替换被批注文字会留下无锚线程；不做自动重锚，也不对接 Word 批注模型。
 - PDF 只查 Windows 的 Edge，Edge 缺失 / 被策略禁用时失败；HTML / Markdown / 打印不依赖 Edge，但打印最终仍走系统对话框。
 - HTML 用固定毫米纸面，不做响应式回流；Markdown 丢页眉页脚、页码、页面尺寸、字色 / 高亮与批注。
@@ -353,7 +412,7 @@ GitHub Release 需要 git remote 与仓库级授权；FangBox 需要上传入口
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
-*小方工作室 · Penna · 构建与验收 · 0.5.0 · 2026-11-27*
+*小方工作室 · Penna · 构建与验收 · 0.6.0 · 2026-11-27*
 
 
 

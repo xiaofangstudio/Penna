@@ -1,0 +1,12 @@
+RICH BASE OK · 3 页 · H4/H5 / 引用 / 代码块 / 列表 / 表格 / 链接 / 高亮
+TEXT COLOR OK · 朱红 #c92a2a 写入选区
+STYLE OK · 正文 / H1–H6 / 引用 / 代码块，段落改为标题 4
+IMAGE OK · 520×300 · 渲染宽 520px
+TABLE OK · 2×2 插入 · 标题行 · 下方插行后 3 行
+NODE COUNT OK · 表 2 · 图 1 · 字色 2 · 高亮 / 链接 / 上下标 / 删除线
+SAVE OK · document.json 36138 B · 表 2 · 图 1
+REOPEN OK · 3 页 · 表 2 · 图 1 · H4 2 · 第 1 页 / 共 3 页
+LAYOUT 900 OK · 格式条 {"client":900,"scroll":900} · 最右工具 826 · 纸张 794
+POPOVER 900 OK · 表格 {"top":95,"bottom":315,"left":595,"right":797} · 样式菜单 {"top":50,"bottom":450,"left":377,"right":603}
+
+ALL PENNA M1 CHECKS PASSED

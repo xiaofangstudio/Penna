@@ -23,12 +23,14 @@ import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
 import { DocToc, type TocItem } from "../editor/DocToc";
 import { DocComment } from "../editor/DocComment";
+import { SearchHighlight, findMatches } from "../editor/search";
 import { buildPageHtml } from "../editor/pageHtml";
 import { Typography } from "../editor/Typography";
 import { PennaMark } from "./BrandMark";
 import { FormatBar } from "./FormatBar";
 import { PagePanel } from "./PagePanel";
 import { CommentsPanel } from "./CommentsPanel";
+import { FindReplacePanel } from "./FindReplacePanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -44,6 +46,7 @@ export type EditorHandle = {
   addComment: (body: string) => boolean;
   selectComment: (id: string) => boolean;
   commentMarks: () => { id: string; resolved: boolean }[];
+  searchHits: (query: string, options: { ignoreWidth: boolean; wholeWord: boolean }) => { from: number; to: number }[];
   selectionText: () => string;
   getPageHtml: () => string;
 };
@@ -123,6 +126,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [pageOpen, setPageOpen] = useState(false);
   const [docxOpen, setDocxOpen] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
   const [activeComment, setActiveComment] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
@@ -158,6 +162,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       DocImage.configure({ allowBase64: true, HTMLAttributes: { class: "doc-image" } }),
       DocToc,
       DocComment,
+      SearchHighlight,
       Placeholder.configure({ placeholder: "从这里开始写……" }),
       PageGaps,
     ],
@@ -174,6 +179,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         if (comment) {
           setActiveComment(comment.dataset.commentId ?? null);
           setCommentOpen(true);
+          setFindOpen(false);
         }
         const row = target?.closest<HTMLElement>(".doc-toc-row");
         if (!row) return false;
@@ -347,6 +353,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     ]);
     setActiveComment(id);
     setCommentOpen(true);
+    setFindOpen(false);
     return true;
   };
 
@@ -360,6 +367,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     editor.view.dispatch(editor.state.tr.setSelection(selection));
     setActiveComment(id);
     setCommentOpen(true);
+    setFindOpen(false);
     requestAnimationFrame(() => {
       const target = editor.view.dom.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(id)}"]`);
       target?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -435,6 +443,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     addComment,
     selectComment,
     commentMarks,
+    searchHits: (query, options) => (editor ? findMatches(editor.state.doc, query, options) : []),
     selectionText,
     getPageHtml: () => {
       if (!editor) return "";
@@ -552,6 +561,15 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   }, [commentOpen]);
 
   useEffect(() => {
+    if (!findOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFindOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [findOpen]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       if (event.key.toLowerCase() === "s") {
@@ -565,6 +583,13 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       if (event.key.toLowerCase() === "p") {
         event.preventDefault();
         props.onPrint();
+      }
+      if (event.key.toLowerCase() === "f" || event.key.toLowerCase() === "h") {
+        event.preventDefault();
+        setFindOpen(true);
+        setCommentOpen(false);
+        setPageOpen(false);
+        setDocxOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -701,11 +726,24 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             <Icon name="toc" />
           </button>
           <button
+            className={`icon-btn${findOpen ? " active" : ""}`}
+            onClick={() => {
+              setFindOpen((open) => !open);
+              setCommentOpen(false);
+              setPageOpen(false);
+              setDocxOpen(false);
+            }}
+            title="查找替换 Ctrl+F"
+          >
+            <Icon name="search" />
+          </button>
+          <button
             className={`icon-btn${pageOpen ? " active" : ""}`}
             onClick={() => {
               setPageOpen((open) => !open);
               setCommentOpen(false);
               setDocxOpen(false);
+              setFindOpen(false);
             }}
             title="页面设置"
           >
@@ -717,6 +755,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
               setCommentOpen((open) => !open);
               setPageOpen(false);
               setDocxOpen(false);
+              setFindOpen(false);
             }}
             title="批注"
           >
@@ -734,6 +773,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 setDocxOpen((open) => !open);
                 setCommentOpen(false);
                 setPageOpen(false);
+                setFindOpen(false);
               }}
               title="导出 / 打印"
             >
@@ -927,6 +967,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           }}
         />
       ) : null}
+      {findOpen ? <FindReplacePanel editor={editor} onClose={() => setFindOpen(false)} /> : null}
       {tocNotice ? <div className="doc-toast">{tocNotice}</div> : null}
 
       <footer className="status-bar">

@@ -55,10 +55,10 @@ const log = (line) => {
 const initialized = await rpc("initialize", {
   protocolVersion: "2025-06-18",
   capabilities: {},
-  clientInfo: { name: "penna-e2e", version: "0.5.0" },
+  clientInfo: { name: "penna-e2e", version: "0.6.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "0.5.0");
+assert.equal(initialized.result?.serverInfo?.version, "0.6.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);

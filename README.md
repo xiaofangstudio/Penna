@@ -545,7 +545,71 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 - 仓库未配置 git remote；GitHub 连接器当前仅能读取身份，仓库级操作返回授权失败，GitHub Release 未执行。
 - FangBox 的上传入口、包规范与凭据未提供，上架未执行。
 
-*小方工作室 · Penna · 0.5.0 批注与导出 ｜ Papyra 办公套件 ｜ 2026-11-27*
+## 十七 M5.1：查找替换（0.6.0）
+
+### 17.1 查找模型
+
+- 新增 `src/editor/search.ts`：`findMatches(doc, query, { ignoreWidth, wholeWord })` 是纯函数，按 textblock 拼文本后查找，命中再映射回 ProseMirror 文档位置，替换与高亮共用同一份结果。
+- 文本块内的多个 text node 会拼成连续字符串，因此加粗、斜体、下划线、颜色、链接等字符样式不会把词切断；行内图片以 `\ufffc` 占位，不参与匹配。
+- 全半角开关默认开启：全角空格按空格、U+FF01–FF5E 按 ASCII 归一化；ASCII 字母统一转小写，所以查找始终不区分英文大小写。
+- 全字开关默认关闭：按 `\p{L} \p{N} _` 判断词边界，`word` 不会命中 `sword` 或 `word2`；中文不受词边界影响。
+- 每次查找结果带 `{ from, to }`；当前项用 `.search-hit-current` 深黄描边，其余命中 `.search-hit` 淡黄。插件在 `docChanged` 时清空旧命中，避免事务后位置错位。
+- 替换当前只替换 1 处；全部替换把命中按位置逆序、在单个事务里执行，前面的位置不会因后面的替换而偏移。
+
+### 17.2 面板与交互
+
+- 顶栏新增搜索按钮；`Ctrl+F` / `Ctrl+H` 打开同一个面板，`Esc` 关闭。面板与批注、页面设置、导出菜单互斥。
+- 查找框、替换框、全半角 / 全字匹配两个开关、上一个 / 下一个、替换、全部替换、计数与提示区。计数格式“第 N / 共 M 处”，无当前项时显示“找到 M 处”。
+- `Enter` 下一个、`Shift+Enter` 上一个；命中后平滑滚动到视区中心。点“上一个 / 下一个”不会抢走输入框焦点。
+- 替换框留空表示删除；提示区显示“已替换 N 处”或“没有可替换的命中”。
+- 900 宽下面板固定 340 px，`right: 10`，本次实测 x=550、right=890、bottom=247，不越界。
+
+### 17.3 验收结果（release 0.6.0）
+
+- **全半角**：开 3 处（`Penna` / `Ｐｅｎｎａ` / `penna`），关 2 处；命中切片 `["Penna","Ｐｅｎｎａ","penna"]` 位置正确。
+- **跳转**：第 1 / 3 处 → 第 2 / 3 处，`Shift+Enter` 回到第 1 处。
+- **替换当前**：`quill 全半角：Ｐｅｎｎａ penna。`，剩余 2 处。
+- **全部替换**：3 个 `quill`，提示“已替换 2 处”。
+- **全字**：`word` 关闭 4 处、开启 2 处；全部替换得到 `W sword word2 W.`。
+- **真实样本**：M1 文档查`纸张` 26 处，第 2 / 26 处定位并滚动正确；跨样式“加粗、斜体”命中 1 处；表格内“表格”命中 2 处。
+- **关闭**：面板移除，`.search-hit` / `.search-hit-current` 均为 0 个；控制台 0 错误。
+- **回归**：M0 骨架、M1 富文本、M2 页面设置与目录、M3 docx、M4 批注与导出在 0.6.0 release 上全部重跑通过。
+- **Rust / MCP**：`cargo test` 9 passed；MCP 7 工具全过，`serverInfo.version` 为 `0.6.0`。
+- **构建**：Web 176 modules、主 JS 604.25 kB、CSS 41.71 kB；release 2m55s，NSIS 1.46 MiB。
+
+正式截图在 `review-0.6.0/`：`950-find-active.png`、`951-find-900.png`、`952-welcome.png`。日志：`m5-e2e-release.txt`、`m5-e2e-dev.txt`、`mcp-test.txt`、`rust-test.txt`、`build-release.log`、`build-frontend.log`、`regression/`（M0–M4）。
+
+### 17.4 已知边界
+
+- **纯文本**：不支持正则、通配符、段落格式、批注文字、页眉页脚、目录文字与图片内文字。
+- **不区分大小写**：查找始终把 ASCII 字母按小写比较，没有“区分大小写”开关。
+- **不跨块**：短语不能跨越段落或表格单元格；表格按单个单元格文本匹配。
+- **样式继承**：替换文字继承插入位置样式，被替换文字原有的粗体 / 颜色等不保留。
+- **全字只对英文 / 数字**：中文没有词边界，全字开关不会改变中文命中数量。
+- **高亮不持久**：关闭面板或正文变更即清除，不写入 `.penna`，不影响导出。
+
+### 17.5 产物（v0.6.0）
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,216,320 B（4.02 MiB） | `2B45B6054B3A9301DDC74BF3918EB6F42DD87642E08B9A3683B28D3BA4613386` |
+| `Penna_0.6.0_x64-setup.exe` | 1,529,842 B（1.46 MiB） | `41C92B6762E672AC409E5420D6449C582AED105DF623C13D0211AC9D987977EC` |
+| `Penna-0.6.0-portable-win64.zip` | 1,840,822 B（1.76 MiB） | `74819756D2D2DD38196CB771D33FCF4515FD727A70CBAC2B02CBDC05D7A67C2E` |
+
+产物已复制到 `Penna/` 与套件根目录，`release-0.6.0.sha256` / `release-penna-0.6.0.sha256` 已写入；0.3.0–0.5.0 安装包保留作历史。
+
+### 17.6 发布材料与烟测
+
+- `release-notes-0.6.0.md`：可直接作为 Release 正文；含功能、验收、安装、校验与边界。
+- `Penna-0.6.0-portable-win64.zip`：含 `Penna.exe`、`LICENSE`、`release-0.6.0.sha256`、`release-notes-0.6.0.md`；解压后 exe 哈希与发布件一致，启动标题 `Penna · 文字处理`。
+- NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 4,216,320 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B，FileVersion / ProductVersion 均为 `0.6.0`。
+- 卸载 `/S` 退出码 0，目录删除，HKCU Uninstall 无残留。
+- 安装版 exe 因 NSIS 写入 bundle 信息，哈希与便携版不同：`A03CE8814E0BC27996C85B2DA757587574F0516D1BBF19551A5FF70197D34897`。
+- `Penna.exe` 与安装包均为 `NotSigned`；代码签名证书仍只有不受信任的自签名证书；GitHub / FangBox 外部发布未执行。
+
+完整记录在 `review-0.6.0/install-smoke.txt`。
+
+*小方工作室 · Penna · 0.6.0 查找替换 ｜ Papyra 办公套件 ｜ 2026-11-27*
 
 
 

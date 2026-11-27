@@ -406,6 +406,10 @@ export function App() {
         threads: () => commentsRef.current,
         selection: () => editorRef.current?.selectionText() ?? "",
       },
+      search: {
+        hits: (query: string, options: { ignoreWidth: boolean; wholeWord: boolean }) =>
+          editorRef.current?.searchHits(query, options) ?? [],
+      },
       exportHtml: () => editorRef.current?.getPageHtml() ?? "",
       exportMarkdown: () => documentToMarkdown(editorRef.current?.getJSON() ?? freshDocument().document, documentRef.current.title),
       exportHtmlTo: async (target: string) => {
