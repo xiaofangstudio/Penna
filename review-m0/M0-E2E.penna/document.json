@@ -1,0 +1,969 @@
+{
+  "content": [
+    {
+      "attrs": {
+        "customStyle": null,
+        "level": 1,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "写给对方的第一页",
+          "type": "text"
+        }
+      ],
+      "type": "heading"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "这是一份用来检查标题、段落和纸张分页的样张。正文从第二行开始留有首行缩进，页眉在版心上方，页脚承载页码。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "level": 2,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "一、纸面与版心",
+          "type": "text"
+        }
+      ],
+      "type": "heading"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "页面按 A4 排版，版心宽度与页边距都由 page.json 控制；页眉、页脚与正文互不重叠。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 1 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 2 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 3 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 4 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 5 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 6 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 7 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 8 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 9 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 10 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 11 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 12 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 13 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 14 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 15 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 16 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 17 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 18 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 19 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 20 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 21 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 22 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 23 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 24 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 25 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 26 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 27 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 28 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 29 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 30 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 31 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 32 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 33 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 34 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 35 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 36 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 37 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 38 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 39 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 40 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 41 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 42 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 43 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 44 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 45 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 46 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 47 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 48 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 49 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 50 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 51 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 52 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 53 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 54 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 55 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 56 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 57 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 58 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 59 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 60 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 61 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 62 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 63 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 64 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 65 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 66 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 67 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 68 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 69 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "customStyle": null,
+        "textAlign": null
+      },
+      "content": [
+        {
+          "text": "第 70 段。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。纸张分页必须经过真实测量：标题、段落、页眉页脚各自落位，正文不能挤进页脚。",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "type": "doc"
+}
