@@ -8,7 +8,7 @@ const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9449";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const source = path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
-const packagePath = path.join(out, "M4-批注.penna");
+const packagePath = path.join(out, "M4-批注.docx");
 const htmlPath = path.join(out, "M4-导出.html");
 const pdfPath = path.join(out, "M4-导出.pdf");
 const markdownPath = path.join(out, "M4-导出.md");
@@ -124,7 +124,7 @@ if (!reopenedFirst || reopenedFirst.replies.length !== 1) throw new Error("批�
 await openPanel();
 await page.screenshot({ path: path.join(out, "942-comment-reopen.png") });
 
-const docxPath = path.join(out, "M4-批注.docx");
+const docxPath = path.join(out, "M4-批注-导出.docx");
 const docxOk = await page.evaluate(async (file) => await window.__penna.exportDocx(file), docxPath);
 if (!docxOk) throw new Error("带批注的 docx 导出失败");
 await sleep(400);

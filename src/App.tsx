@@ -100,7 +100,7 @@ export function App() {
         document: loaded.document ?? EMPTY_DOCUMENT,
         page,
         title: loaded.title || titleFromPath(path),
-        path: loaded.path || path,
+        path: loaded.legacy ? null : loaded.path || path,
         comments: threads,
       };
       setDocument(next);
@@ -113,7 +113,11 @@ export function App() {
       setFocusEnd(false);
       setPhase("editor");
       const stats = countText(loaded.text ?? "");
-      setRecents(rememberRecent({ path: next.path!, title: next.title, words: stats.words, updated: Date.now() }));
+      if (next.path) {
+        setRecents(rememberRecent({ path: next.path, title: next.title, words: stats.words, updated: Date.now() }));
+      } else {
+        setFlash("旧版 .penna 已打开；另存为 .docx 完成迁移");
+      }
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -135,17 +139,18 @@ export function App() {
     try {
       const loaded = await importDocx(path);
       const page: PageSettings = { ...A4_PAGE, ...(loaded.page ?? {}) };
+      const threads = loaded.comments?.threads ?? [];
       const next: DocumentPackage = {
         document: loaded.document ?? EMPTY_DOCUMENT,
         page,
         title: loaded.title || titleFromPath(path),
         path: null,
-        comments: [],
+        comments: threads,
       };
       setDocument(next);
       documentRef.current = next;
-      setComments([]);
-      commentsRef.current = [];
+      setComments(threads);
+      commentsRef.current = threads;
       setDocKey((key) => key + 1);
       setDirty(true);
       setSaveState("idle");
@@ -191,7 +196,7 @@ export function App() {
         warnings.push({
           kind: "批注",
           count: commentCount,
-          detail: "批注只保存在 .penna，docx 不写入批注线程与正文标记",
+          detail: "此导出副本不写入批注线程与正文标记；用“保存”写入 .docx 会保留批注",
         });
       }
       if (warnings.length > 0) {

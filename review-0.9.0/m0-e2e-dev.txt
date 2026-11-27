@@ -1,0 +1,13 @@
+WELCOME OK · 新建 / 打开 / 最近文档 / 无横向溢出
+NEW DOC OK · A4 794×1123 · 1 页 · 占位提示 · 尚未保存
+PAGINATION OK · 8 页 · 7 个分页 · 页眉页脚逐页 · 版心偏移 76px · 4784 字
+PAGE BOUNDARY OK · 第 2 页 / 共 8 页
+STYLE OK · 正文 / H1–H6 / 引用 / 代码块 · 光标在标题 2 时状态同步
+SAVE OK · .docx 标准文件 · 5863 B · 页面设置 / 批注 / 样式内嵌
+RECENT OK · M0-E2E · 4784 字 · 今天 20:47
+REOPEN OK · M0-E2E · 8 页 · 第 1 页 / 共 8 页 · 4784 字
+LAYOUT 900 OK · 工具条 303–597 · 纸张 794 · 无溢出
+AUTOSAVE OK · 输入后自动写入 .docx · 状态回到已保存
+AUTOSAVE UNDO OK · 撤销后再次写入 .docx
+WELCOME 900 OK · 左栏 262 / 面板不越界
+LEAVE GUARD OK · 这份文档还没保存 · 三选项 · 不保存回到欢迎页

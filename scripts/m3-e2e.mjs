@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const source = process.env.PENNA_SOURCE || path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
 const exported = path.join(out, "M3-M1-export.docx");
 const degraded = process.env.PENNA_DEGRADE || path.join(root, "review-0.4.0", "M3-降级样本.docx");
-const packagePath = path.join(out, "M3-导入.penna");
+const packagePath = path.join(out, "M3-导入.docx");
 
 const browser = await puppeteer.connect({ browserURL: cdp, defaultViewport: null });
 const pages = await browser.pages();
@@ -88,7 +88,7 @@ await dismiss();
 
 const savedText = await page.evaluate(() => window.__penna.editor.getText());
 const saved = await page.evaluate(async (file) => await window.__penna.saveTo(file), packagePath);
-if (!saved) throw new Error("导入文档保存 .penna 失败");
+if (!saved) throw new Error("导入文档保存 .docx 失败");
 await sleep(900);
 console.log("SAVED", JSON.stringify(await page.evaluate(() => window.__penna.state())));
 await page.screenshot({ path: path.join(out, "934-docx-saved.png") });
@@ -102,8 +102,8 @@ const reopened = await page.evaluate(() => ({
   text: window.__penna.editor.getText(),
 }));
 console.log("REOPEN", JSON.stringify({ title: reopened.state.title, pages: reopened.pages, chars: reopened.text.length, textSame: reopened.text === savedText }));
-if (reopened.text !== savedText) throw new Error(".penna 重开后导入内容不一致");
-if (reopened.state.title !== "M3-导入") throw new Error(".penna 重开标题不正确");
+if (reopened.text !== savedText) throw new Error(".docx 重开后导入内容不一致");
+if (reopened.state.title !== "M3-导入") throw new Error(".docx 重开标题不正确");
 
 await page.setViewport({ width: 900, height: 620, deviceScaleFactor: 1 });
 await sleep(300);

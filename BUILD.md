@@ -403,6 +403,26 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 
 便携版含 `Penna.exe`、`LICENSE`、`release-0.8.0.sha256`、`release-notes-0.8.0.md`；解压后 exe 哈希与发布件一致，启动标题 `Penna · 文字处理`。NSIS 静默安装退出码 0；安装后 `penna.exe` 4,229,632 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；FileVersion / ProductVersion 均 `0.8.0`；卸载退出码 0，目录删除，HKCU 无残留。安装版 exe 哈希 `E8BFF797C40D53B75C5FBE95C579AB4B1312EDBC43B803140BC937B2DB15985D`。记录在 `review-0.8.0/install-smoke.txt`。
 
+### 8.16 0.9.0 原生 docx 与 txt
+
+- **保存分派**：`read_package` 按扩展名走 `.docx` / `.txt`，目录仍走旧 `.penna` 只读兼容；`write_package` 无后缀补 `.docx`，`.docx` 调 `export_native_docx`，`.txt` 逐行写 CRLF，未知扩展名直接报错。
+- **原生部件**：`docx.rs` 在标准 ZIP 追加 `word/penna.xml`，内容是 `{version, document, page, comments}` 的 base64 JSON；读取优先解析它，缺失时回落到普通 docx 导入。`[Content_Types].xml` 的 `xml` 默认类型已覆盖该部件，Word 可忽略。
+- **纯文本互转**：写入时段落逐行、表格行以 Tab 分隔；读取时空行保留为空段落；`.txt` 无页面设置，打开回落 A4。
+- **前端**：打开过滤 docx / txt；保存默认 docx、第二项 txt；`titleFromPath` 去任意扩展名；离开确认、自动保存、最近文档不变。
+- **MCP**：工具描述与实现统一读 `read_package`；`penna_comments_list` 可从内嵌 JSON 读批注。
+
+验收：格式 E2E 的 `.txt` 40 B 往返、空行保留，`.docx` 3,923 B 含 `document.xml / styles.xml / penna.xml` 且重开文本一致；M0–M7 dev 全过；`cargo test` 12 passed；MCP 7 工具全过（`serverInfo.version=0.9.0`）；`M4-批注.docx` 10 个 ZIP 条目、7 个 XML 部件全部可解析。
+
+截图：`020-welcome-format.png`、`021-txt-open.png`、`022-docx-reopen.png` 与 M0–M7 全量截图。日志：`m0-e2e-dev.txt`、`m1-e2e-dev.txt`、`format-e2e-dev.txt`、`m5-e2e-dev.txt`、`m6-e2e-dev.txt`、`m7-style-e2e-dev.txt`、`mcp-test.txt`、`rust-test.txt`、`docx-validation.txt`、`build-release.log`。
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,241,920 B | `393AEB27B140D9F8B74DE67D82BB60896CE8E316A82514904E517BAB9242FDE3` |
+| `Penna_0.9.0_x64-setup.exe` | 1,542,598 B | `15B9B034C9A7592FC8183845E50104B976C9E53054B089768A9A8D909785EC69` |
+| `Penna-0.9.0-portable-win64.zip` | 1,855,114 B | `2B8279AF3D334D3D68A5C0E7FF03D322A01A1F8B90A0B525B45A9E6032E3A4D6` |
+
+便携版含 `Penna.exe`、`LICENSE`、`release-0.9.0.sha256`、`release-notes-0.9.0.md`；NSIS 静默安装退出码 0；安装后 `penna.exe` 4,241,920 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；FileVersion / ProductVersion 均 `0.9.0`；安装版格式 E2E 与 MCP 7 工具均通过；卸载退出码 0，目录删除，HKCU 无残留。安装版 exe 哈希 `673F9447FEAB417B15C6E4C7725E1B5A9FED6426CC19DAA4F12CE16CD2A3390D`。记录在 `review-0.9.0/mcp-install-smoke.txt`。
+
 ## 九 踩坑记录
 
 1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
@@ -449,7 +469,7 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
-*小方工作室 · Penna · 构建与验收 · 0.8.0 · 2026-11-27*
+*小方工作室 · Penna · 构建与验收 · 0.9.0 · 2026-11-27*
 
 
 

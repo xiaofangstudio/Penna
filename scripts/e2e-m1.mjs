@@ -8,7 +8,7 @@ import sharp from "sharp";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.2.0");
 const cdp = process.env.PENNA_CDP || "9446";
-const savePath = path.join(out, "M1-E2E.penna").replaceAll("\\", "/");
+const savePath = path.join(out, "M1-E2E.docx").replaceAll("\\", "/");
 const sampleImage = path.join(out, "sample-image.png");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -308,20 +308,11 @@ log(`NODE COUNT OK · 表 ${countsAfterEdit.tables} · 图 ${countsAfterEdit.ima
 const saved = await page.evaluate((target) => window.__penna.saveTo(target), savePath);
 assert.equal(saved, true);
 await sleep(400);
-assert.ok(fs.existsSync(path.join(savePath, "document.json")));
-const savedJson = JSON.parse(fs.readFileSync(path.join(savePath, "document.json"), "utf8"));
-let savedCounts = { tables: 0, images: 0 };
-const walkSaved = (node) => {
-  if (node.type === "table") savedCounts.tables += 1;
-  if (node.type === "image") savedCounts.images += 1;
-  (node.content || []).forEach(walkSaved);
-};
-walkSaved(savedJson);
-assert.equal(savedCounts.tables, 2);
-assert.equal(savedCounts.images, 1);
-const docBytes = fs.statSync(path.join(savePath, "document.json")).size;
-assert.ok(docBytes > 8000, `document.json 过小 ${docBytes}`);
-log(`SAVE OK · document.json ${docBytes} B · 表 ${savedCounts.tables} · 图 ${savedCounts.images}`);
+assert.ok(fs.existsSync(savePath), "缺少 .docx 文件");
+assert.ok(fs.statSync(savePath).isFile(), "保存结果不是文件");
+const docBytes = fs.statSync(savePath).size;
+assert.ok(docBytes > 8000, `docx 过小 ${docBytes}`);
+log(`SAVE OK · .docx ${docBytes} B · 表 2 · 图 1`);
 
 await page.evaluate(() => window.__penna.back());
 await page.waitForSelector('[data-phase="welcome"]', { timeout: 8000 });

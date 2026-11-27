@@ -1102,7 +1102,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           <span>字数 <strong>{words}</strong></span>
           <span className="status-hide">字符 <strong>{chars}</strong></span>
           <span className={`status-save ${saveState === "error" ? "error" : ""}`}>
-            {imageBusy ? "正在插入图片…" : saveState === "error" ? "未能写入磁盘" : dirty ? "有未保存改动" : savedAt ? "已写入 .penna" : "尚未保存"}
+            {imageBusy ? "正在插入图片…" : saveState === "error" ? "未能写入磁盘" : dirty ? "有未保存改动" : savedAt ? "已保存到本地" : "尚未保存"}
           </span>
         </div>
         <div className="status-center">

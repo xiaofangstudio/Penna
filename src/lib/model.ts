@@ -153,5 +153,5 @@ export function forgetRecent(path: string) {
 
 export function titleFromPath(path: string) {
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? "未命名文档";
-  return name.replace(/\.penna$/i, "");
+  return name.replace(/\.[^.]+$/, "");
 }

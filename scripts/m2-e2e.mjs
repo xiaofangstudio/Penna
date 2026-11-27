@@ -4,7 +4,7 @@ import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.3.0", "release");
-const packagePath = path.join(out, "M2-E2E.penna");
+const packagePath = path.join(out, "M2-E2E.docx");
 const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9445";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -3,12 +3,12 @@ import path from "node:path";
 import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
-const out = path.join(root, "review-0.8.0");
+const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.8.0");
 fs.mkdirSync(out, { recursive: true });
 const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9465";
-const savePath = path.join(out, "M7-样式集.penna");
+const savePath = path.join(out, "M7-样式集.docx");
 const htmlPath = path.join(out, "M7-样式集.html");
-const docxPath = path.join(out, "M7-样式集.docx");
+const docxPath = path.join(out, "M7-样式集-导出.docx");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const browser = await puppeteer.connect({ browserURL: cdp, defaultViewport: null });
@@ -27,7 +27,7 @@ await sleep(500);
 const document = {
   type: "doc",
   content: [
-    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "0.8.0 样式集" }] },
+    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "0.9.0 文档格式与样式集" }] },
     { type: "paragraph", content: [{ type: "text", text: "正文第一段：样式集让同类段落一次套用，改一处即全篇同步。" }] },
     { type: "paragraph", content: [{ type: "text", text: "摘要段落：用于开篇概述，字号略小、行距更松。" }] },
     { type: "paragraph", content: [{ type: "text", text: "第二段摘要：多段选中后一次套用，保持同样的字号与色彩。" }] },
@@ -192,7 +192,7 @@ await sleep(150);
 await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
 
 const saved = await page.evaluate((target) => window.__penna.saveTo(target), savePath);
-if (!saved || !fs.existsSync(savePath)) throw new Error("保存 .penna 失败");
+if (!saved || !fs.existsSync(savePath)) throw new Error("保存 .docx 失败");
 await page.evaluate((target) => window.__penna.openPath(target), savePath);
 await sleep(900);
 doc = await json();

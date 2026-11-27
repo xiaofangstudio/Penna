@@ -3,23 +3,12 @@ import path from "node:path";
 import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
-const out = path.join(root, "review-0.6.0");
+const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.6.0");
 fs.mkdirSync(out, { recursive: true });
 const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9466";
 const source = path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
-const packagePath = path.join(out, "M5-查找.penna");
-const samplePath = path.join(out, "M5-样本.penna");
+const packagePath = path.join(out, "M5-查找.docx");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const copyTree = (src, dest) => {
-  fs.rmSync(dest, { recursive: true, force: true });
-  fs.mkdirSync(dest, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const from = path.join(src, entry.name);
-    const to = path.join(dest, entry.name);
-    if (entry.isDirectory()) copyTree(from, to);
-    else fs.copyFileSync(from, to);
-  }
-};
 
 const browser = await puppeteer.connect({ browserURL: cdp, defaultViewport: null });
 const page = (await browser.pages()).find((item) => item.url().includes("1422") || item.url().includes("tauri")) || (await browser.pages())[0];
@@ -68,8 +57,7 @@ const setReplacement = async (value) => {
   await sleep(120);
 };
 
-copyTree(source, packagePath);
-await page.evaluate(async (file) => await window.__penna.openPath(file), packagePath);
+await page.evaluate(async (file) => await window.__penna.openPath(file), source);
 await sleep(700);
 
 await page.evaluate(() =>
@@ -168,8 +156,7 @@ console.log("WHOLE REPLACE", JSON.stringify(currentText));
 
 await page.evaluate(async (file) => await window.__penna.saveTo(file), packagePath);
 await sleep(300);
-copyTree(source, samplePath);
-await page.evaluate(async (file) => await window.__penna.openPath(file), samplePath);
+await page.evaluate(async (file) => await window.__penna.openPath(file), source);
 await sleep(900);
 
 await openFind();

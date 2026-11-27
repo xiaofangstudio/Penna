@@ -61,7 +61,7 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: P
             </button>
             <button className="btn-secondary" onClick={onOpen} disabled={busy}>
               <Icon name="folder" />
-              <span>打开 .penna</span>
+              <span>打开文档</span>
             </button>
           </div>
 
@@ -70,7 +70,7 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: P
           <div className="hero-notes">
             <span><i className="note-dot" />A4 纸张 · 自动分页</span>
             <span><i className="note-dot" />本地保存 · 不联网</span>
-            <span><i className="note-dot" />docx 互通（M3）</span>
+            <span><i className="note-dot" />docx / txt 标准格式</span>
           </div>
 
           <div className="hero-foot">
@@ -96,7 +96,7 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: P
               </div>
               <div className="empty-copy">
                 <h3>还没有最近的文档</h3>
-                <p>新建第一份，或者打开一个 <code>.penna</code> 文件夹。</p>
+                <p>新建第一份，或者打开一份 <code>.docx</code> / <code>.txt</code>。</p>
                 <span className="empty-action">开始写第一页 <Icon name="arrow-right" size={16} /></span>
               </div>
             </button>
@@ -121,7 +121,7 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: P
 
           <div className="recent-foot">
             <span><Icon name="clock" size={15} /> 最近 8 份</span>
-            <span><Icon name="file" size={15} /> .penna 目录包</span>
+            <span><Icon name="file" size={15} /> .docx / .txt</span>
           </div>
         </section>
       </main>

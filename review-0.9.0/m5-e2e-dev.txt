@@ -1,0 +1,14 @@
+FIND WIDTH {"total":3,"hits":["Penna","Ｐｅｎｎａ","penna"]}
+FIND WIDTH OFF 2
+JUMP {"total":3,"active":1,"label":"第 1 / 3 处"}
+REPLACE ONE {"text":"quill 全半角：Ｐｅｎｎａ penna。","total":2}
+REPLACE ALL {"quillCount":3,"notice":"已替换 2 处"}
+WORD DEBUG {"query":"word","text":"word sword word2 word.","state":{"total":4,"active":0,"label":"找到 4 处"}}
+WHOLE {"off":4,"on":2}
+WHOLE REPLACE "W sword word2 W."
+REAL SAMPLE {"total":26,"active":2,"label":"第 2 / 26 处"}
+MARKED & TABLE {"cross":"加粗、斜体","tableHits":2}
+PANEL900 {"x":550,"y":58,"right":890,"bottom":247,"width":340}
+CLOSE {"panel":false,"highlights":0}
+ERRORS []
+M5 FIND REPLACE E2E OK

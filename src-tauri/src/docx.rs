@@ -26,19 +26,20 @@ pub struct Degradation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxImportPayload {
-    document: Value,
-    page: Option<Value>,
-    title: String,
-    text: String,
-    warnings: Vec<Degradation>,
+    pub(crate) document: Value,
+    pub(crate) page: Option<Value>,
+    pub(crate) comments: Option<Value>,
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) warnings: Vec<Degradation>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxExportResult {
-    path: String,
-    bytes: u64,
-    warnings: Vec<Degradation>,
+    pub(crate) path: String,
+    pub(crate) bytes: u64,
+    pub(crate) warnings: Vec<Degradation>,
 }
 
 #[derive(Clone)]
@@ -89,6 +90,18 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "未命名文档".into());
 
+    if let Some((document, page, comments)) = read_native_docx(path)? {
+        let text = crate::extract_text(&document);
+        return Ok(DocxImportPayload {
+            document,
+            page,
+            comments,
+            title,
+            text,
+            warnings: Vec::new(),
+        });
+    }
+
     let mut zip = ZipArchive::new(File::open(&raw).map_err(|e| format!("打开 docx 失败：{e}"))?)
         .map_err(|e| format!("docx 不是合法 zip：{e}"))?;
     let document_xml = read_entry(&mut zip, "word/document.xml")?;
@@ -127,6 +140,7 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     Ok(DocxImportPayload {
         document,
         page: page_value,
+        comments: None,
         title,
         text,
         warnings,
@@ -615,6 +629,62 @@ fn custom_style_element(style: &Value, index: usize) -> String {
 }
 
 pub fn export_docx(path: &str, document: &Value, page: &Value) -> Result<DocxExportResult, String> {
+    export_docx_inner(path, document, page, None)
+}
+
+pub(crate) fn export_native_docx(
+    path: &str,
+    document: &Value,
+    page: &Value,
+    comments: Option<&Value>,
+) -> Result<DocxExportResult, String> {
+    let native = json!({
+        "version": 1,
+        "document": document,
+        "page": page,
+        "comments": comments.cloned().unwrap_or_else(|| json!({ "threads": [] })),
+    });
+    export_docx_inner(path, document, page, Some(&native))
+}
+
+fn native_xml(native: &Value) -> Result<String, String> {
+    let bytes = serde_json::to_vec(native).map_err(|e| format!("序列化原生文档数据失败：{e}"))?;
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><penna version=\"1\" encoding=\"base64\">{}</penna>",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+pub(crate) fn read_native_docx(path: &str) -> Result<Option<(Value, Option<Value>, Option<Value>)>, String> {
+    let file = File::open(path).map_err(|e| format!("打开 docx 失败：{e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("docx 不是合法 ZIP：{e}"))?;
+    let mut entry = match archive.by_name("word/penna.xml") {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(error) => return Err(format!("读取 Penna 原生数据失败：{error}")),
+    };
+    let mut text = String::new();
+    entry.read_to_string(&mut text).map_err(|e| format!("读取 Penna 原生数据失败：{e}"))?;
+    let start = text
+        .find("<penna")
+        .and_then(|index| text[index..].find('>').map(|offset| index + offset + 1))
+        .ok_or_else(|| "Penna 原生数据格式不正确".to_string())?;
+    let end = text.rfind("</penna>").ok_or_else(|| "Penna 原生数据格式不正确".to_string())?;
+    if end <= start {
+        return Err("Penna 原生数据为空".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text[start..end].trim())
+        .map_err(|e| format!("Penna 原生数据解码失败：{e}"))?;
+    let native: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Penna 原生数据不是合法 JSON：{e}"))?;
+    let document = native.get("document").cloned().ok_or_else(|| "Penna 原生数据缺少正文".to_string())?;
+    if document.get("type").and_then(Value::as_str) != Some("doc") {
+        return Err("Penna 原生数据不是 Tiptap 文档".into());
+    }
+    Ok(Some((document, native.get("page").cloned(), native.get("comments").cloned())))
+}
+
+fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<&Value>) -> Result<DocxExportResult, String> {
     let target = PathBuf::from(path);
     if !target.is_absolute() {
         return Err("保存路径必须是本机绝对路径".into());
@@ -680,6 +750,9 @@ pub fn export_docx(path: &str, document: &Value, page: &Value) -> Result<DocxExp
         ("docProps/core.xml".into(), core_xml(&document_title(document)).into_bytes()),
         ("docProps/app.xml".into(), app_xml().into_bytes()),
     ];
+    if let Some(native) = native {
+        parts.push(("word/penna.xml".into(), native_xml(native)?.into_bytes()));
+    }
     for (name, bytes) in ctx.media.drain(..) {
         parts.push((format!("word/{name}"), bytes));
     }

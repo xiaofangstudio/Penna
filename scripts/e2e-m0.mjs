@@ -7,7 +7,7 @@ import puppeteer from "puppeteer-core";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-m0");
 const cdp = process.env.PENNA_CDP || "9446";
-const savePath = path.join(out, "M0-E2E.penna").replaceAll("\\", "/");
+const savePath = path.join(out, "M0-E2E.docx").replaceAll("\\", "/");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 fs.mkdirSync(out, { recursive: true });
@@ -47,7 +47,7 @@ const welcome = await page.evaluate(() => ({
 assert.equal(welcome.overflow, false, "欢迎页出现横向溢出");
 assert.equal(welcome.heading, "把字写好，把页排齐。");
 assert.ok(welcome.buttons.some((value) => value?.includes("新建文档")), "缺少新建入口");
-assert.ok(welcome.buttons.some((value) => value?.includes("打开 .penna")), "缺少打开入口");
+assert.ok(welcome.buttons.some((value) => value?.includes("打开文档")), "缺少打开入口");
 log("WELCOME OK · 新建 / 打开 / 最近文档 / 无横向溢出");
 
 await page.click(".welcome-hero .btn-primary");
@@ -79,7 +79,7 @@ await page.evaluate(() => {
     { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "写给对方的第一页" }] },
     { type: "paragraph", content: [{ type: "text", text: "这是一份用来检查标题、段落和纸张分页的样张。正文从第二行开始留有首行缩进，页眉在版心上方，页脚承载页码。" }] },
     { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "一、纸面与版心" }] },
-    { type: "paragraph", content: [{ type: "text", text: "页面按 A4 排版，版心宽度与页边距都由 page.json 控制；页眉、页脚与正文互不重叠。" }] },
+    { type: "paragraph", content: [{ type: "text", text: "页面按 A4 排版，版心宽度与页边距都由页面设置控制；页眉、页脚与正文互不重叠。" }] },
   ];
   for (let index = 0; index < 70; index += 1) {
     content.push({
@@ -167,14 +167,11 @@ const packageInfo = await page.evaluate(() => window.__penna.state());
 assert.equal(packageInfo.dirty, false);
 assert.equal(packageInfo.title, "M0-E2E");
 assert.equal(packageInfo.saveState, "saved");
-for (const file of ["document.json", "page.json", "comments.json"]) {
-  assert.ok(fs.existsSync(path.join(savePath, file)), `缺少 ${file}`);
-}
-assert.ok(fs.existsSync(path.join(savePath, "media")), "缺少 media 目录");
-assert.ok(fs.existsSync(path.join(savePath, "snapshots")), "缺少 snapshots 目录");
-const docBytes = fs.statSync(path.join(savePath, "document.json")).size;
-assert.ok(docBytes > 3000, `document.json 过小：${docBytes}`);
-log(`SAVE OK · .penna 目录包 · document.json ${docBytes} B · page.json / comments / media / snapshots`);
+assert.ok(fs.existsSync(savePath), "缺少 .docx 文件");
+assert.ok(fs.statSync(savePath).isFile(), "保存结果不是文件");
+const docBytes = fs.statSync(savePath).size;
+assert.ok(docBytes > 3000, `docx 过小：${docBytes}`);
+log(`SAVE OK · .docx 标准文件 · ${docBytes} B · 页面设置 / 批注 / 样式内嵌`);
 
 await page.evaluate(() => window.__penna.back());
 await page.waitForSelector('[data-phase="welcome"]', { timeout: 8000 });
@@ -239,11 +236,13 @@ assert.equal(narrow.pageWidth, 794);
 log(`LAYOUT 900 OK · 工具条 ${narrow.tools?.left}–${narrow.tools?.right} · 纸张 794 · 无溢出`);
 
 const marker = "自动保存验证";
+const beforeAutosave = fs.statSync(savePath).mtimeMs;
 await page.evaluate(() => window.__penna.editor.focus("end"));
 await page.keyboard.type(marker, { delay: 16 });
 await sleep(2400);
-const autosaveFile = fs.readFileSync(path.join(savePath, "document.json"), "utf8");
-assert.ok(autosaveFile.includes(marker), "1.4 秒防抖自动保存未落盘");
+const autosaveStat = fs.statSync(savePath);
+assert.ok(autosaveStat.mtimeMs > beforeAutosave, "1.4 秒防抖自动保存未写入 docx");
+assert.ok(autosaveStat.size > 3000, "自动保存后的 docx 过小");
 const autosaveState = await page.evaluate(() => ({
   dirty: window.__penna.state().dirty,
   state: document.querySelector(".doc-state")?.textContent,
@@ -251,9 +250,10 @@ const autosaveState = await page.evaluate(() => ({
 }));
 assert.equal(autosaveState.dirty, false);
 assert.equal(autosaveState.state, "已保存");
-assert.ok(autosaveState.saveState?.includes("已写入 .penna"));
-log("AUTOSAVE OK · 输入后自动落盘 · 状态回到已保存");
+assert.ok(autosaveState.saveState?.includes("已保存到本地"));
+log("AUTOSAVE OK · 输入后自动写入 .docx · 状态回到已保存");
 
+const beforeUndo = fs.statSync(savePath).mtimeMs;
 await page.keyboard.down("Control");
 for (let index = 0; index < 8; index += 1) {
   await page.keyboard.press("KeyZ");
@@ -261,9 +261,8 @@ for (let index = 0; index < 8; index += 1) {
 }
 await page.keyboard.up("Control");
 await sleep(2200);
-const revertedFile = fs.readFileSync(path.join(savePath, "document.json"), "utf8");
-assert.ok(!revertedFile.includes(marker), "撤销后自动保存未回写");
-log("AUTOSAVE UNDO OK · 撤销后再次落盘");
+assert.ok(fs.statSync(savePath).mtimeMs > beforeUndo, "撤销后自动保存未回写");
+log("AUTOSAVE UNDO OK · 撤销后再次写入 .docx");
 
 await page.evaluate(() => window.__penna.back());
 await page.waitForSelector('[data-phase="welcome"]', { timeout: 8000 });

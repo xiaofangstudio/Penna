@@ -1,0 +1,49 @@
+Penna 0.9.0 安装 / 卸载烟测
+日期：2026-11-27
+安装包：Penna_0.9.0_x64-setup.exe（1,542,598 B，SHA-256 15B9B034C9A7592FC8183845E50104B976C9E53054B089768A9A8D909785EC69）
+
+静默安装
+- 命令：Penna_0.9.0_x64-setup.exe /S /D=review-0.9.0\install-smoke
+- 退出码：0
+- 安装内容：penna.exe 4,241,920 B、uninstall.exe 79,409 B、LICENSE 1,090 B
+- FileVersion / ProductVersion：0.9.0 / 0.9.0
+- ProductName：Penna
+- 安装版 exe SHA-256：673F9447FEAB417B15C6E4C7725E1B5A9FED6426CC19DAA4F12CE16CD2A3390D（NSIS 写入 bundle 信息后与便携件不同）
+
+安装版启动与格式 E2E
+- 从安装目录启动 penna.exe，CDP 9470 正常监听，WebView2 使用独立数据目录。
+- WELCOME FORMAT OK · 打开文档 / docx / txt / 无横向溢出
+- TXT SAVE OK · 40 B · 两段之间保留空行
+- TXT OPEN OK · M8-纯文本 · 1 页 · 文本逐字一致
+- DOCX STRUCTURE OK · 3923 B · Word 正文 + Penna 原生部件
+- DOCX REOPEN OK · M8-标准文档 · 文本逐字一致
+- FORMAT E2E OK · 控制台 0 错误
+
+安装版 MCP
+- INIT OK · Penna 文字处理 · 0.9.0
+- TOOLS OK · penna_comments_list / penna_docx_export / penna_docx_import / penna_info / penna_read_text / penna_validate_package / penna_word_count
+- penna_info OK · M1-E2E · 1204 字 / 1420 字符 / 45 段
+- penna_read_text OK · 1549 字符 · 完整读取
+- penna_read_text LIMIT OK · 200 字符截断 · truncated=true
+- penna_word_count OK · 1204 字 / 1420 字符
+- penna_validate_package OK · M1-E2E · issues=0
+- penna_comments_list OK · 2 条 · 待处理 1 · 回复 1
+- penna_docx_import OK · M3-M1-export · 1555 字符 · warnings=0
+- penna_docx_export OK · 11814 B · warnings=4
+- BAD PATH OK · 相对路径被拒绝
+- UNKNOWN TOOL OK · isError=true
+- PENNA MCP CHECKS PASSED
+
+便携版
+- ZIP：Penna-0.9.0-portable-win64.zip（1,855,114 B，SHA-256 2B8279AF3D334D3D68A5C0E7FF03D322A01A1F8B90A0B525B45A9E6032E3A4D6）
+- 解压内容：Penna.exe 4,241,920 B、LICENSE 1,090 B、release-0.9.0.sha256 170 B、release-notes-0.9.0.md 2,030 B
+- 解压后 Penna.exe SHA-256 与发布件一致：393AEB27B140D9F8B74DE67D82BB60896CE8E316A82514904E517BAB9242FDE3
+
+卸载
+- 命令：uninstall.exe /S
+- 退出码：0
+- 安装目录已删除
+- HKCU Uninstall 中 Penna 残留项：0
+
+签名
+- penna.exe 与安装包均未签名。

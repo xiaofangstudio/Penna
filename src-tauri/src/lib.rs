@@ -11,6 +11,7 @@ pub struct PackagePayload {
     title: String,
     path: String,
     text: String,
+    legacy: bool,
 }
 
 #[derive(Serialize)]
@@ -28,20 +29,23 @@ pub(crate) struct Package {
     pub comments: Option<Value>,
     pub text: String,
     pub bytes: u64,
+    pub legacy: bool,
 }
 
-pub(crate) fn read_package(path: &str) -> Result<Package, String> {
-    let raw = PathBuf::from(path);
-    if !raw.is_absolute() {
-        return Err("路径必须是本机绝对路径".into());
-    }
-    let folder = normalize_package_path(&raw);
-    if !folder.exists() {
-        return Err("文档包不存在".into());
-    }
-    if !folder.is_dir() {
-        return Err("这不是 .penna 目录包，请选择文件夹".into());
-    }
+fn extension_of(path: &Path) -> String {
+    path.extension()
+        .map(|value| value.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn title_of(path: &Path) -> String {
+    path.file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "未命名文档".into())
+}
+
+fn read_legacy_package(folder: &Path) -> Result<Package, String> {
     let document_path = folder.join("document.json");
     let document_bytes =
         std::fs::read(&document_path).map_err(|e| format!("读取 document.json 失败：{e}"))?;
@@ -57,7 +61,6 @@ pub(crate) fn read_package(path: &str) -> Result<Package, String> {
     } else {
         None
     };
-    let text = extract_text(&document);
     let comments_path = folder.join("comments.json");
     let comments = if comments_path.is_file() {
         let comments_bytes = std::fs::read(&comments_path).map_err(|e| format!("读取 comments.json 失败：{e}"))?;
@@ -65,23 +68,82 @@ pub(crate) fn read_package(path: &str) -> Result<Package, String> {
     } else {
         None
     };
-    let title = folder
-        .file_stem()
-        .map(|value| value.to_string_lossy().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "未命名文档".into());
     let bytes = document_bytes.len() as u64
         + page_path.metadata().map(|meta| meta.len()).unwrap_or(0)
         + comments_path.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let text = extract_text(&document);
     Ok(Package {
-        path: folder,
-        title,
+        path: folder.to_path_buf(),
+        title: title_of(folder),
         document,
         page,
         comments,
         text,
         bytes,
+        legacy: true,
     })
+}
+
+fn read_txt_package(path: &Path) -> Result<Package, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("读取 txt 失败：{e}"))?;
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    let document = plain_text_to_document(&text);
+    let plain = extract_text(&document);
+    Ok(Package {
+        path: path.to_path_buf(),
+        title: title_of(path),
+        document,
+        page: None,
+        comments: None,
+        text: plain,
+        bytes: bytes.len() as u64,
+        legacy: false,
+    })
+}
+
+fn read_docx_package(path: &Path) -> Result<Package, String> {
+    let bytes = path.metadata().map(|meta| meta.len()).unwrap_or(0);
+    if let Some((document, page, comments)) = docx::read_native_docx(path.to_string_lossy().as_ref())? {
+        return Ok(Package {
+            path: path.to_path_buf(),
+            title: title_of(path),
+            text: extract_text(&document),
+            document,
+            page,
+            comments,
+            bytes,
+            legacy: false,
+        });
+    }
+    let imported = docx::import_docx(path.to_string_lossy().as_ref())?;
+    Ok(Package {
+        path: path.to_path_buf(),
+        title: title_of(path),
+        text: imported.text,
+        document: imported.document,
+        page: imported.page,
+        comments: None,
+        bytes,
+        legacy: false,
+    })
+}
+
+pub(crate) fn read_package(path: &str) -> Result<Package, String> {
+    let raw = PathBuf::from(path);
+    if !raw.is_absolute() {
+        return Err("路径必须是本机绝对路径".into());
+    }
+    if !raw.exists() {
+        return Err("文档不存在".into());
+    }
+    if raw.is_dir() {
+        return read_legacy_package(&raw);
+    }
+    match extension_of(&raw).as_str() {
+        "docx" => read_docx_package(&raw),
+        "txt" => read_txt_package(&raw),
+        other => Err(format!("不支持的文档格式 .{other}；Penna 使用 .docx 或 .txt")),
+    }
 }
 
 pub(crate) fn write_package(path: &str, document: &Value, page: &Value, comments: Option<&Value>) -> Result<(PathBuf, u64), String> {
@@ -89,45 +151,34 @@ pub(crate) fn write_package(path: &str, document: &Value, page: &Value, comments
     if !raw.is_absolute() {
         return Err("保存路径必须是本机绝对路径".into());
     }
-    let folder = normalize_package_path(&raw);
-    if folder.exists() && !folder.is_dir() {
-        return Err("同名文件已存在；.penna 是目录包，不能覆盖普通文件".into());
+    let target = normalize_package_path(&raw);
+    if target.is_dir() {
+        return Err("同名目录已存在，不能覆盖为文档文件".into());
     }
-    std::fs::create_dir_all(&folder).map_err(|e| format!("创建文档目录失败：{e}"))?;
-    std::fs::create_dir_all(folder.join("media")).map_err(|e| format!("创建 media 目录失败：{e}"))?;
-    std::fs::create_dir_all(folder.join("snapshots")).map_err(|e| format!("创建 snapshots 目录失败：{e}"))?;
-
-    let document_text = serde_json::to_vec_pretty(document).map_err(|e| format!("序列化 document.json 失败：{e}"))?;
-    let page_text = serde_json::to_vec_pretty(page).map_err(|e| format!("序列化 page.json 失败：{e}"))?;
-    write_atomic(&folder.join("document.json"), &document_text)?;
-    write_atomic(&folder.join("page.json"), &page_text)?;
-
-    let comments_path = folder.join("comments.json");
-    let comments_text = if let Some(value) = comments {
-        let body = serde_json::to_vec_pretty(value).map_err(|e| format!("序列化 comments.json 失败：{e}"))?;
-        write_atomic(&comments_path, &body)?;
-        body
-    } else if comments_path.exists() {
-        Vec::new()
-    } else {
-        let body = b"{\n  \"threads\": []\n}\n".to_vec();
-        write_atomic(&comments_path, &body)?;
-        body
-    };
-
-    let bytes = document_text.len() as u64 + page_text.len() as u64 + comments_text.len() as u64;
-    Ok((folder, bytes))
+    if let Some(parent) = target.parent() {
+        if !parent.exists() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建保存目录失败：{e}"))?;
+        }
+    }
+    match extension_of(&target).as_str() {
+        "docx" => {
+            let result = docx::export_native_docx(target.to_string_lossy().as_ref(), document, page, comments)?;
+            Ok((PathBuf::from(result.path), result.bytes))
+        }
+        "txt" => {
+            let text = document_to_plain_text(document);
+            write_atomic(&target, text.as_bytes())?;
+            Ok((target, text.len() as u64))
+        }
+        other => Err(format!("不支持的保存格式 .{other}；请使用 .docx 或 .txt")),
+    }
 }
 
 pub(crate) fn normalize_package_path(path: &Path) -> PathBuf {
-    let is_penna = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("penna"))
-        .unwrap_or(false);
-    if is_penna {
-        path.to_path_buf()
+    if extension_of(path).is_empty() {
+        path.with_extension("docx")
     } else {
-        path.with_extension("penna")
+        path.to_path_buf()
     }
 }
 
@@ -136,8 +187,8 @@ pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "document.json".into());
-    let temp = target.with_file_name(format!("{file_name}.penna-tmp"));
-    let backup = target.with_file_name(format!("{file_name}.penna-bak"));
+    let temp = target.with_file_name(format!("{file_name}.tmp"));
+    let backup = target.with_file_name(format!("{file_name}.bak"));
     std::fs::write(&temp, bytes).map_err(|e| format!("写临时文件失败：{e}"))?;
     let had_original = target.exists();
     if had_original {
@@ -163,6 +214,79 @@ pub(crate) fn extract_text(value: &Value) -> String {
     let mut content = String::new();
     collect_text(value, &mut content);
     content.trim().to_string()
+}
+
+pub(crate) fn plain_text_to_document(text: &str) -> Value {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    if normalized.is_empty() {
+        return serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph" }] });
+    }
+    let content: Vec<Value> = normalized
+        .split('\n')
+        .map(|line| {
+            if line.is_empty() {
+                serde_json::json!({ "type": "paragraph" })
+            } else {
+                serde_json::json!({ "type": "paragraph", "content": [{ "type": "text", "text": line }] })
+            }
+        })
+        .collect();
+    serde_json::json!({ "type": "doc", "content": content })
+}
+
+fn inline_plain_text(value: &Value) -> String {
+    if let Some(text) = value.get("text").and_then(Value::as_str) {
+        return text.to_string();
+    }
+    if value.get("type").and_then(Value::as_str) == Some("hardBreak") {
+        return "\n".into();
+    }
+    if let Some(alt) = value.get("attrs").and_then(|attrs| attrs.get("alt")).and_then(Value::as_str) {
+        return alt.to_string();
+    }
+    value
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|children| children.iter().map(inline_plain_text).collect::<String>())
+        .unwrap_or_default()
+}
+
+fn block_plain_lines(value: &Value, lines: &mut Vec<String>) {
+    match value.get("type").and_then(Value::as_str) {
+        Some("paragraph") | Some("heading") | Some("codeBlock") => {
+            lines.push(inline_plain_text(value));
+            return;
+        }
+        Some("table") => {
+            if let Some(rows) = value.get("content").and_then(Value::as_array) {
+                for row in rows {
+                    let cells = row
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .map(|cells| cells.iter().map(inline_plain_text).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    lines.push(cells.join("\t"));
+                }
+            }
+            return;
+        }
+        _ => {}
+    }
+    if let Some(children) = value.get("content").and_then(Value::as_array) {
+        for child in children {
+            block_plain_lines(child, lines);
+        }
+    }
+}
+
+pub(crate) fn document_to_plain_text(document: &Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(children) = document.get("content").and_then(Value::as_array) {
+        for child in children {
+            block_plain_lines(child, &mut lines);
+        }
+    }
+    lines.join("\r\n")
 }
 
 fn collect_text(value: &Value, content: &mut String) {
@@ -201,6 +325,7 @@ fn load_package(path: String) -> Result<PackagePayload, String> {
         title: package.title,
         path: package.path.to_string_lossy().to_string(),
         text: package.text,
+        legacy: package.legacy,
     })
 }
 
@@ -215,7 +340,8 @@ fn save_package(path: String, document: Value, page: Value, comments: Option<Val
 
 #[tauri::command]
 fn package_exists(path: String) -> bool {
-    normalize_package_path(Path::new(&path)).is_dir()
+    let target = normalize_package_path(Path::new(&path));
+    target.is_file() && matches!(extension_of(&target).as_str(), "docx" | "txt")
 }
 
 pub mod mcp;
@@ -273,44 +399,86 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_reads_package() {
+    fn writes_and_reads_docx() {
         let folder = temp_dir("roundtrip");
         let page = json!({ "paper": "A4", "widthMm": 210, "heightMm": 297 });
-        let (path, bytes) = write_package(folder.to_string_lossy().as_ref(), &sample_document(), &page, None).unwrap();
-        assert!(path.is_dir());
+        let comments = json!({ "threads": [{ "id": "c1", "body": "备注" }] });
+        let (path, bytes) = write_package(
+            folder.to_string_lossy().as_ref(),
+            &sample_document(),
+            &page,
+            Some(&comments),
+        )
+        .unwrap();
+        assert!(path.is_file());
+        assert_eq!(extension_of(&path), "docx");
         assert!(bytes > 0);
         let package = read_package(path.to_string_lossy().as_ref()).unwrap();
         assert_eq!(package.title, path.file_stem().unwrap().to_string_lossy());
         assert_eq!(package.text, "第一段 标题");
-        assert!(package.page.is_some());
-        assert!(path.join("comments.json").is_file());
+        assert_eq!(package.page.as_ref().unwrap()["widthMm"], 210);
+        assert!(package.comments.is_some());
+        let file = std::fs::File::open(&path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        assert!(archive.by_name("word/document.xml").is_ok());
+        assert!(archive.by_name("word/penna.xml").is_ok());
+        drop(archive);
         let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
-    fn appends_penna_extension() {
+    fn defaults_to_docx_extension() {
         let folder = temp_dir("extension");
         let page = json!({ "paper": "A4" });
         let (path, _) = write_package(folder.to_string_lossy().as_ref(), &sample_document(), &page, None).unwrap();
-        assert!(path.to_string_lossy().ends_with(".penna"));
+        assert_eq!(extension_of(&path), "docx");
         let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn writes_and_reads_txt() {
+        let folder = temp_dir("txt");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("纯文本.txt");
+        let document = plain_text_to_document("第一行\n\n第三行");
+        let (saved, _) = write_package(path.to_string_lossy().as_ref(), &document, &json!({}), None).unwrap();
+        assert_eq!(saved, path);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(raw, "第一行\r\n\r\n第三行");
+        let package = read_package(path.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(package.title, "纯文本");
+        assert_eq!(package.document["content"].as_array().unwrap().len(), 3);
+        assert_eq!(package.text, "第一行 第三行");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn reads_legacy_directory_once() {
+        let folder = temp_dir("legacy").with_extension("penna");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("document.json"), serde_json::to_vec(&sample_document()).unwrap()).unwrap();
+        std::fs::write(folder.join("comments.json"), b"{\"threads\":[]}").unwrap();
+        let package = read_package(folder.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(package.text, "第一段 标题");
+        assert!(package.comments.is_some());
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
     fn rejects_relative_paths() {
         let document = sample_document();
         let page = json!({});
-        assert!(read_package("relative.penna").is_err());
-        assert!(write_package("relative.penna", &document, &page, None).is_err());
+        assert!(read_package("relative.docx").is_err());
+        assert!(write_package("relative.docx", &document, &page, None).is_err());
     }
 
     #[test]
-    fn rejects_plain_file() {
-        let folder = temp_dir("file").with_extension("penna");
+    fn rejects_unsupported_files() {
+        let folder = temp_dir("file").with_extension("pdf");
         std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
-        std::fs::write(&folder, b"not a package").unwrap();
+        std::fs::write(&folder, b"not a document").unwrap();
         let error = read_package(folder.to_string_lossy().as_ref()).unwrap_err();
-        assert!(error.contains("不是 .penna"));
+        assert!(error.contains("不支持的文档格式"));
         let _ = std::fs::remove_file(folder);
     }
 }

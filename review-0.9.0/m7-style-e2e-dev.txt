@@ -1,0 +1,2 @@
+{"stylePanel":{"left":60,"right":840,"top":131.02084350585938,"bottom":628.9791870117188,"width":780,"height":497.9583435058594},"fontSize":"15px","html":7846,"docx":3970}
+M7 STYLE E2E OK

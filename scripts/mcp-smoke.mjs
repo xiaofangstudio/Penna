@@ -58,7 +58,7 @@ const initialized = await rpc("initialize", {
   clientInfo: { name: "penna-e2e", version: "0.6.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "0.8.0");
+assert.equal(initialized.result?.serverInfo?.version, "0.9.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
@@ -78,7 +78,7 @@ const call = async (name, args) => {
   return JSON.parse(response.result.content[0].text);
 };
 
-const expectedTitle = path.basename(sample).replace(/\.penna$/, "");
+const expectedTitle = path.basename(sample).replace(/\.(penna|docx|txt)$/, "");
 const info = await call("penna_info", { path: sample });
 assert.equal(info.title, expectedTitle);
 assert.ok(info.words > 1000, `字数异常 ${info.words}`);
@@ -134,7 +134,7 @@ assert.equal(exported.warnings.length, 4);
 assert.ok(fs.existsSync(exported.path));
 log(`penna_docx_export OK · ${exported.bytes} B · warnings=${exported.warnings.length}`);
 
-const bad = await rpc("tools/call", { name: "penna_info", arguments: { path: "relative.penna" } });
+const bad = await rpc("tools/call", { name: "penna_info", arguments: { path: "relative.docx" } });
 assert.equal(bad.result?.isError, true);
 assert.match(bad.result.content[0].text, /绝对路径/);
 log("BAD PATH OK · 相对路径被拒绝");

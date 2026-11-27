@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>M7-样式集</title>
+<style>:root { --page-w: 210mm; --page-h: 297mm; --page-size: 210mm 297mm; --mt: 20mm; --mb: 20mm; --ml: 25mm; --mr: 25mm; --header-top: 13.00mm; --footer-top: 280.00mm; --footer-justify: center; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { position: relative; width: var(--page-w); height: var(--page-h); margin: 0 auto 22px; background: #fff; overflow: hidden; break-after: page; page-break-after: always; }
+.page:last-child { break-after: auto; page-break-after: auto; }
+.page-header, .page-footer { position: absolute; left: var(--ml); right: var(--mr); height: 5mm; display: flex; align-items: center; color: #8f97a8; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8pt; letter-spacing: .05em; }
+.page-header { top: var(--header-top); justify-content: space-between; border-bottom: .35pt solid #e3e7f0; }
+.page-footer { top: var(--footer-top); justify-content: var(--footer-justify); border-top: .35pt solid #e3e7f0; }
+.page-content { height: 100%; padding: var(--mt) var(--mr) var(--mb) var(--ml); overflow: hidden; }
+.penna-prose { color: #222733; font-size: 12pt; line-height: 1.78; word-break: break-word; }
+.penna-prose > * { margin-top: 0; }
+.penna-prose p { margin: 0 0 .55em; min-height: 1.78em; }
+.penna-prose h1 { font-size: 26pt; line-height: 1.3; margin: .55em 0 .35em; font-weight: 700; }
+.penna-prose h2 { font-size: 20pt; line-height: 1.35; margin: .55em 0 .3em; font-weight: 700; }
+.penna-prose h3 { font-size: 16pt; line-height: 1.4; margin: .5em 0 .25em; font-weight: 700; }
+.penna-prose h4 { font-size: 14pt; line-height: 1.4; margin: .5em 0 .2em; font-weight: 700; }
+.penna-prose h5 { font-size: 12.5pt; line-height: 1.45; margin: .45em 0 .2em; font-weight: 700; }
+.penna-prose h6 { font-size: 11pt; line-height: 1.45; margin: .45em 0 .2em; font-weight: 700; }
+.penna-prose ul, .penna-prose ol { margin: .25em 0 .6em; padding-left: 1.5em; }
+.penna-prose li { margin: .12em 0; }
+.penna-prose blockquote { margin: .5em 0; padding: .2em 0 .2em 1em; border-left: 2pt solid #cbd2e0; color: #5c6578; }
+.penna-prose pre { margin: .5em 0; padding: .6em .8em; background: #f5f7fb; border: .35pt solid #e3e7f0; white-space: pre-wrap; font-family: "Cascadia Code", Consolas, monospace; font-size: 9.5pt; line-height: 1.6; }
+.penna-prose code { padding: 0 .15em; background: #f5f7fb; font-family: "Cascadia Code", Consolas, monospace; font-size: .92em; }
+.penna-prose hr { border: 0; border-top: .6pt solid #d5dbe9; margin: 1em 0; }
+.penna-prose a { color: #3b5bdb; text-decoration: underline; }
+.penna-prose img { max-width: 100%; height: auto; display: block; margin: .5em 0; }
+.penna-prose img[data-align="left"] { margin-left: 0; margin-right: auto; }
+.penna-prose img[data-align="center"] { margin-left: auto; margin-right: auto; }
+.penna-prose img[data-align="right"] { margin-left: auto; margin-right: 0; }
+.penna-prose table { width: 100%; border-collapse: collapse; margin: .6em 0; table-layout: fixed; }
+.penna-prose th, .penna-prose td { border: .5pt solid #c8cfdd; padding: .25em .4em; vertical-align: top; font-size: 10.5pt; }
+.penna-prose th { background: #f2f5fa; font-weight: 700; }
+.penna-prose .selectedCell:after { display: none; }
+.penna-prose .tableWrapper { overflow: visible; }
+.penna-prose .doc-toc { margin: 4pt 0 16pt; padding: 8pt 10pt; border-left: 2pt solid #0e9f6e; background: #f3faf7; }
+.penna-prose .doc-toc-title { font-family: "Segoe UI", "PingFang SC", sans-serif; font-size: 9pt; font-weight: 700; letter-spacing: .16em; color: #14532d; margin-bottom: 5pt; }
+.penna-prose .doc-toc-row { display: flex; gap: 8pt; padding: 2pt 0; border-bottom: .3pt dotted #d8e4de; font-size: 9pt; }
+.penna-prose .doc-toc-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.penna-prose .doc-toc-page { color: #7a8394; }
+.penna-prose .doc-toc-row.level-2 { padding-left: 8pt; }
+.penna-prose .doc-toc-row.level-3, .penna-prose .doc-toc-row.level-4, .penna-prose .doc-toc-row.level-5, .penna-prose .doc-toc-row.level-6 { padding-left: 16pt; }
+@page { size: var(--page-size); margin: 0; }
+@media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
+@media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="page-header"><span>M7-样式集</span><span>PENNA</span></div>
+  <div class="page-content"><div class="penna-prose"><h2>0.9.0 文档格式与样式集</h2>
+<p style="text-align: justify;">正文第一段：样式集让同类段落一次套用，改一处即全篇同步。</p>
+<p data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;body&quot;,&quot;before&quot;:0,&quot;bold&quot;:false,&quot;color&quot;:&quot;#596273&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:15,&quot;id&quot;:&quot;ps-abstract&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;摘要&quot;}" data-style-name="摘要" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 15px; color: rgb(89, 98, 115); font-weight: 400; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">摘要段落：用于开篇概述，字号略小、行距更松。</p>
+<p data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;body&quot;,&quot;before&quot;:0,&quot;bold&quot;:false,&quot;color&quot;:&quot;#596273&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:15,&quot;id&quot;:&quot;ps-abstract&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;摘要&quot;}" data-style-name="摘要" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 15px; color: rgb(89, 98, 115); font-weight: 400; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">第二段摘要：多段选中后一次套用，保持同样的字号与色彩。</p>
+<div class="tableWrapper"><table style="min-width: 25px;"><colgroup><col style="min-width: 25px;"></colgroup><tbody><tr><td colspan="1" rowspan="1"><p>表格内段落也可套用样式</p></td></tr></tbody></table></div>
+<h2 data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;h2&quot;,&quot;before&quot;:0,&quot;bold&quot;:true,&quot;color&quot;:&quot;#b42318&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:19,&quot;id&quot;:&quot;ps-mwyzizl7-7jwbv&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;重点&quot;}" data-style-name="重点" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 19px; color: rgb(180, 35, 24); font-weight: 700; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">结尾：删除样式会清除全篇同编号段落的样式属性。</h2></div></div>
+  <div class="page-footer"><span>第 1 页 / 共 1 页</span></div>
+</section>
+</body>
+</html>

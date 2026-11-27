@@ -1,7 +1,7 @@
 //! Penna 自带 MCP（Model Context Protocol）stdio 服务。
 //!
 //! `Penna.exe --mcp` 进入本模块，只通过 stdin / stdout 交换 JSON-RPC；
-//! 工具只读本机 `.penna` 目录包，不创建窗口，也不依赖前端状态。
+//! 工具只读本机 `.docx` / `.txt` 文档（并兼容旧版 `.penna` 目录包），不创建窗口，也不依赖前端状态。
 
 use crate::read_package;
 use serde_json::{json, Value};
@@ -76,7 +76,7 @@ fn initialize_result(id: Value, params: &Value) -> Value {
                 "title": "Penna 文字处理",
                 "version": env!("CARGO_PKG_VERSION")
             },
-            "instructions": "Penna 的本地文档工具。路径必须是本机绝对路径；.penna 工具只读（document.json / page.json），penna_docx_export 只写 output 指定的 docx，不修改 .penna 原文件。"
+            "instructions": "Penna 的本地文档工具。路径必须是本机绝对路径；可直接读取 .docx（含 Penna 原生页面/批注/样式数据）与 .txt，并兼容旧版 .penna 目录包。除 penna_docx_export 只写 output 指定的副本外，所有工具均只读。"
         }
     })
 }
@@ -192,7 +192,7 @@ fn validate(arguments: &Value) -> Result<Value, String> {
         issues.push("文档标题为空".into());
     }
     if package.document.get("content").and_then(Value::as_array).is_none() {
-        issues.push("document.json 缺少 content 数组".into());
+        issues.push("正文缺少 content 数组".into());
     }
     match &package.page {
         Some(page) => {
@@ -202,7 +202,7 @@ fn validate(arguments: &Value) -> Result<Value, String> {
                 issues.push(format!("纸张尺寸异常：{width} × {height} mm"));
             }
         }
-        None => issues.push("缺少 page.json，打开时会回落到 A4".into()),
+        None => issues.push("缺少页面设置，打开时会回落到 A4".into()),
     }
     Ok(json!({
         "ok": issues.is_empty(),
@@ -300,20 +300,20 @@ fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "penna_info",
-            "description": "读取 .penna 目录包的基本信息：标题、字数、字符数、段落数与字节数。",
+            "description": "读取文档的基本信息：标题、字数、字符数、段落数与字节数。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
                 "required": ["path"]
             }
         }),
         json!({
             "name": "penna_read_text",
-            "description": "读取 .penna 正文纯文本，可限制返回字符数；用于摘要、检索与校对。",
+            "description": "读取文档正文纯文本，可限制返回字符数；用于摘要、检索与校对。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" },
+                    "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" },
                     "limit": { "type": "integer", "description": "最多返回字符数，默认 20000" }
                 },
                 "required": ["path"]
@@ -321,28 +321,28 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "penna_word_count",
-            "description": "统计 .penna 的字数与不计空格的字符数（中文按字、英文按词）。",
+            "description": "统计文档的字数与不计空格的字符数（中文按字、英文按词）。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
                 "required": ["path"]
             }
         }),
         json!({
             "name": "penna_validate_package",
-            "description": "校验 .penna 目录包结构：document.json、page.json、纸张尺寸与 content 数组。",
+            "description": "校验文档结构、纸张尺寸与正文 content 数组。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
                 "required": ["path"]
             }
         }),
         json!({
             "name": "penna_comments_list",
-            "description": "读取 .penna 的批注线程：引用文字、批注正文、解决状态、时间与回复；只读。",
+            "description": "读取文档的批注线程：引用文字、批注正文、解决状态、时间与回复；只读。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" } },
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
                 "required": ["path"]
             }
         }),
@@ -357,11 +357,11 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "penna_docx_export",
-            "description": "把 .penna 导出为 .docx；支持标题、字符样式、表格、图片、页面设置与页眉页脚，返回字节数与降级清单。",
+            "description": "把文档导出为 .docx 副本；支持标题、字符样式、表格、图片、页面设置与页眉页脚，返回字节数与降级清单。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "本机绝对路径，指向 .penna 目录" },
+                    "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" },
                     "output": { "type": "string", "description": "本机绝对路径，导出目标 .docx" }
                 },
                 "required": ["path", "output"]

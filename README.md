@@ -1,6 +1,6 @@
 # Penna · 小方工作室文字处理
 
-> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-27 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` 已交付**
+> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-27 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` 已交付**
 > 对标 Microsoft Word / LibreOffice Writer ｜ 全中文 ｜ 本地优先 ｜ 零账号 ｜ 零 AI ｜ MIT
 > **Papyra 办公套件四件套之三**
 > 套件分色：**Penna 靛蓝** · Soroban 翠绿 · Lanterna 橙红 · Voluma 绛红
@@ -67,18 +67,20 @@
 
 ## 五 文件格式
 
-原生 `.penna` 目录包（Chapter 同款习惯）：
+原生格式就是 **`.docx`**（标准 OOXML ZIP），不再自造后缀。Penna 额外写入 `word/penna.xml`，用 base64 保存 Tiptap 正文、页面设置、批注线程与段落样式快照；Word 会忽略这个未知部件，因此同一份文件既能在 Word 里正常打开，也能在 Penna 里完整恢复分页、批注和自定义样式。
 
-```
-文档.penna/
-  document.json      内容模型（Tiptap JSON，可读）
-  page.json          页面设置（纸张/边距/页眉页脚模板）
-  comments.json      批注线程
-  media/             图片（哈希命名去重）
-  snapshots/         最近 20 个快照
+```text
+文档.docx
+  word/document.xml     Word 正文（标题、表格、图片、页眉页脚、页码）
+  word/styles.xml       OOXML 段落样式（含 PennaStyle1..N）
+  word/penna.xml        Penna 原生 JSON（base64，页面/批注/样式快照）
 ```
 
-docx 作为**交换格式**（导入导出），`.penna` 才是编辑态——这样分页信息、批注线程、快照不丢失。导出 docx 时页面信息完整转换。
+`.txt` 用于纯文本导入与另存：只保留段落文本，按行拆分；页面设置、批注、图片、表格和样式不会保留。保存为 `.txt` 前应明确这是纯文本交付。
+
+旧版 `.penna` 目录包只保留兼容读取，用于迁移老文档；新建和保存不会再产生 `.penna`。打开旧目录后另存为 `.docx` 即可完成迁移。
+
+docx 作为交付格式与原生编辑态合一，不再需要“另存一份私有格式”。导出菜单里的 docx 副本同样能被 Word 打开，但只有“保存”会写入 `word/penna.xml` 并保留批注。
 
 ## 六 设计规范
 
@@ -232,7 +234,9 @@ A4 采用 96dpi 像素：纸张 **794×1123**，左右边距 94、上下边距 7
 
 实测 70 段正文样张（含标题与引言共 74 块，4,782 字 / 5,631 字符）稳定分成 **8 页**，首行距页顶 **76px**，页眉 / 页脚逐页渲染，滚动到第二页时状态栏同步「第 2 页 / 共 8 页」。
 
-### 11.3 `.penna` 目录包
+### 11.3 `.penna` 目录包（0.1.0 历史，0.9.0 已迁移）
+
+> 0.9.0 起原生保存改为 `.docx`，不再新建 `.penna`；本节保留 M0 实现记录，旧目录仅只读兼容。
 
 ```
 文档.penna/
@@ -420,20 +424,21 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 
 正式截图在 `review-0.4.0/`：`930-docx-menu.png`、`931-docx-export-warning.png`、`932-docx-imported.png`、`933-docx-degrade.png`、`934-docx-saved.png`、`934-docx-saved-image.png`、`935-docx-900.png`。日志：`m3-release.txt`、`m0-release.txt`、`m1-release.txt`、`m2-release.txt`、`mcp-test.txt`、`rust-test-release.txt`、`build-release.log`。
 
-### 14.4 自带 MCP（0.4.0）
+### 14.4 自带 MCP（0.9.0）
 
-`Penna.exe --mcp` 的 serverInfo 为 `penna / Penna 文字处理 / 0.4.0`，6 个工具：
+`Penna.exe --mcp` 的 serverInfo 为 `penna / Penna 文字处理 / 0.9.0`，7 个工具：
 
 | 工具 | 作用 |
 | --- | --- |
 | `penna_info` | 标题、字数、字符数、段落数、字节数 |
 | `penna_read_text` | 正文纯文本，可 `limit` 截断并报告 `truncated` |
 | `penna_word_count` | 中文按字、英文按词的字数统计 |
-| `penna_validate_package` | 校验 document.json / page.json / 纸张尺寸 / content 数组 |
+| `penna_validate_package` | 校验正文、纸张尺寸与 content 数组 |
+| `penna_comments_list` | 读取 `.docx` 内嵌批注线程与解决 / 回复状态 |
 | `penna_docx_import` | 读 `.docx`，返回文档 JSON、页面、标题、纯文本与降级清单，不写文件 |
-| `penna_docx_export` | 把 `.penna` 导出为 `.docx`，返回字节数与降级清单，只写 `output` 指定路径 |
+| `penna_docx_export` | 把文档导出为 `.docx` 副本，返回字节数与降级清单，只写 `output` 指定路径 |
 
-示例包验证：`penna_info` 1,204 字 / 1,420 字符 / 45 段；`penna_docx_import` 读 1,555 字符；`penna_docx_export` 写 11,814 B、4 warnings；相对路径与未知工具均 `isError=true`。
+示例文档验证：`penna_info` 1,204 字 / 1,420 字符 / 45 段；`penna_comments_list` 2 条；`penna_docx_import` 读 1,555 字符；`penna_docx_export` 写 11,814 B、4 warnings；相对路径与未知工具均 `isError=true`。
 
 ### 14.5 已知边界
 
@@ -706,6 +711,58 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 产物已复制到 `Penna/` 与套件根目录；`release-0.8.0.sha256` / `release-penna-0.8.0.sha256` 已写入；0.3.0–0.7.0 安装包保留作历史。安装版 exe 因 NSIS 写入 bundle 信息，哈希为 `E8BFF797C40D53B75C5FBE95C579AB4B1312EDBC43B803140BC937B2DB15985D`。
 
 *小方工作室 · Penna · 0.8.0 自定义段落样式集 ｜ Papyra 办公套件 ｜ 2026-11-27*
+
+## 二十 文档格式回归：原生 `.docx` 与 `.txt`（0.9.0）
+
+### 20.1 变更
+
+- **停止自造后缀**：不再新建 `.penna` 目录包，原生保存就是标准 `.docx`；无后缀路径自动补 `.docx`。
+- **一份文件两种身份**：`word/document.xml` 是 Word 可读正文，`word/penna.xml` 是 base64 的 Penna 原生 JSON（Tiptap 正文、页面设置、批注线程、段落样式快照）。Word 忽略未知部件，Penna 完整恢复。
+- **纯文本**：打开与另存支持 `.txt`，按行拆分段落；`.txt` 只保留文字，页面设置、批注、图片、表格与样式不保留。
+- **迁移**：旧 `.penna` 目录包保留只读兼容；最近文档或直接路径打开后另存 `.docx` 即完成迁移。新建不会再产生 `.penna`。
+- **界面**：欢迎页“打开文档”、说明 `.docx / .txt`；保存对话框默认 `.docx`，第二项为纯文本。
+
+### 20.2 关键实现
+
+- `src-tauri/src/docx.rs` 新增 `export_native_docx` / `read_native_docx`：在标准 docx ZIP 中追加 `word/penna.xml`，读取时优先取原生 JSON，缺失则回落到普通 docx 导入。
+- `src-tauri/src/lib.rs` 的 `read_package` 按扩展名分派 `.docx` / `.txt`；目录路径仍走旧 `.penna` 只读兼容。`write_package` 对 `.docx` 写原生部件，对 `.txt` 写 CRLF 行文本，未知扩展名明确拒绝。
+- 纯文本与 Tiptap 文档互转：写入时段落逐行、表格行以 Tab 分隔；读取时空行保留为空段落。`.txt` 无页面设置，打开时回落到 A4。
+- 前端 `pickOpenPath` 过滤 docx / txt，`pickSavePath` 默认 docx 并提供 txt；`titleFromPath` 去掉任意扩展名；`DocEditor` 状态改为“已保存到本地”。
+- MCP 七个工具统一走 `read_package`，可直接读 `.docx` / `.txt`，并保留旧 `.penna` 兼容；`penna_comments_list` 能从 `word/penna.xml` 读出批注线程。
+
+### 20.3 验收
+
+- **格式 E2E**：欢迎页显示“打开文档 / docx / txt”；`.txt` 保存 40 B，空行保留；重开 1 页、三段（文本 / 空段 / 文本）；另存 `.docx` 3,923 B，ZIP 含 `word/document.xml`、`word/styles.xml`、`word/penna.xml`；重开文本与段落结构一致；控制台 0 错误。
+- **M0**：8 页 A4 文档保存为 5,863 B `.docx`，重开 8 页 4,784 字；自动保存与撤销均写入 `.docx`；900 宽无溢出。
+- **M1**：表格 2、图片 1、字色 / 高亮 / 链接 / 上下标 / 删除线全部随 `.docx` 重开；文件 24,592 B。
+- **M2 / M3**：A5 页面设置、页眉页脚、目录页码随 `.docx` 重开；docx 导入后另存 `.docx` 重开 3 页、1,642 字符逐字一致。
+- **M4**：2 条批注、2 个正文标记、1 条回复、1 条已解决随 `.docx` 重开；导出副本明确提示不写批注线程。
+- **M5 / M6 / M7**：查找替换、表格合并拆分、图片宽度对齐、自定义样式全部通过；样式集保存 `.docx` 后重开摘要 15px 与重点样式不丢。
+- **Rust**：`cargo test` 12 passed（新增 docx 往返、无后缀补 docx、txt 往返、旧 `.penna` 只读兼容）。
+- **docx 结构**：`M4-批注.docx` 10 个 ZIP 条目、7 个 XML 部件全部可解析，`word/penna.xml` 存在。
+- **MCP**：7 工具全过，`serverInfo.version=0.9.0`；`penna_info` 1,204 字、`penna_comments_list` 2 条、`penna_docx_export` 11,814 B / 4 warnings。
+
+正式截图在 `review-0.9.0/`：`020-welcome-format.png`、`021-txt-open.png`、`022-docx-reopen.png`、M0–M7 全量截图。日志：`m0-e2e-dev.txt`、`m1-e2e-dev.txt`、`format-e2e-dev.txt`、`m5-e2e-dev.txt`、`m6-e2e-dev.txt`、`m7-style-e2e-dev.txt`、`mcp-test.txt`、`rust-test.txt`、`docx-validation.txt`、`build-release.log`。
+
+### 20.4 已知边界
+
+- `.docx` 内嵌原生部件会让文件比纯 Word 文档大；当前用 base64 JSON，换取完全无损往返。
+- 在 Word 中编辑并保存后，Word 会重写 ZIP 并丢掉 `word/penna.xml`；再用 Penna 打开只能按普通 docx 导入，批注与自定义样式快照会丢失。要保留原生状态，请用 Penna 保存。
+- `.txt` 天生无样式、页面、图片和批注；这是格式边界，不是静默降级。
+- 旧 `.penna` 目录只读；保存时请另存 `.docx`，不要覆盖旧目录。
+### 20.5 产物（v0.9.0）
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,241,920 B（4.04 MiB） | `393AEB27B140D9F8B74DE67D82BB60896CE8E316A82514904E517BAB9242FDE3` |
+| `Penna_0.9.0_x64-setup.exe` | 1,542,598 B（1.47 MiB） | `15B9B034C9A7592FC8183845E50104B976C9E53054B089768A9A8D909785EC69` |
+| `Penna-0.9.0-portable-win64.zip` | 1,855,114 B（1.77 MiB） | `2B8279AF3D334D3D68A5C0E7FF03D322A01A1F8B90A0B525B45A9E6032E3A4D6` |
+
+产物已复制到 `Penna/` 与套件根目录；`release-0.9.0.sha256` / `release-penna-0.9.0.sha256` 已写入；0.3.0–0.8.0 安装包保留作历史。安装版 exe 因 NSIS 写入 bundle 信息，哈希为 `673F9447FEAB417B15C6E4C7725E1B5A9FED6426CC19DAA4F12CE16CD2A3390D`。
+
+便携版含 `Penna.exe`、`LICENSE`、`release-0.9.0.sha256`、`release-notes-0.9.0.md`。NSIS 静默安装退出码 0；安装后 `penna.exe` 4,241,920 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；安装版格式 E2E 重跑通过，控制台 0 错误；安装版 MCP 7 工具全过，`serverInfo.version=0.9.0`；卸载退出码 0，目录删除，HKCU 无残留。记录在 `review-0.9.0/mcp-install-smoke.txt`。
+
+*小方工作室 · Penna · 0.9.0 原生 docx 与 txt ｜ Papyra 办公套件 ｜ 2026-11-27*
 
 
 

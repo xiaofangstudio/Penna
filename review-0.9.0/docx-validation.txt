@@ -1,0 +1,5 @@
+DOCX XML VALIDATION
+parts=7
+invalid=0
+zip entries=10
+native=word/penna.xml

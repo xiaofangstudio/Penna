@@ -8,6 +8,7 @@ export type LoadedPackage = {
   title: string;
   path: string;
   text: string;
+  legacy: boolean;
 };
 
 export type SaveResult = {
@@ -24,6 +25,7 @@ export type Degradation = {
 export type DocxImport = {
   document: JSONContent;
   page: Partial<PageSettings> | null;
+  comments: { threads?: CommentThread[] } | null;
   title: string;
   text: string;
   warnings: Degradation[];
@@ -86,12 +88,16 @@ export async function pickDocxSavePath(title: string): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
-export async function pickOpenPath(): Promise<string | null> {  if (!isTauri()) return null;
+export async function pickOpenPath(): Promise<string | null> {
+  if (!isTauri()) return null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const selected = await open({
     title: "打开 Penna 文档",
-    directory: true,
     multiple: false,
+    filters: [
+      { name: "Word 文档", extensions: ["docx"] },
+      { name: "纯文本", extensions: ["txt"] },
+    ],
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -101,8 +107,11 @@ export async function pickSavePath(title: string): Promise<string | null> {
   const { save } = await import("@tauri-apps/plugin-dialog");
   const selected = await save({
     title: "保存 Penna 文档",
-    defaultPath: `${title || "未命名文档"}.penna`,
-    filters: [{ name: "Penna 文档", extensions: ["penna"] }],
+    defaultPath: `${title || "未命名文档"}.docx`,
+    filters: [
+      { name: "Word 文档", extensions: ["docx"] },
+      { name: "纯文本", extensions: ["txt"] },
+    ],
   });
   return typeof selected === "string" ? selected : null;
 }
