@@ -822,7 +822,20 @@ fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
 }
 
 fn render_image_block(node: &Value, ctx: &mut Ctx) -> String {
-    format!("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>{}</w:p>", render_image(node, ctx))
+    let align = node
+        .get("attrs")
+        .and_then(|attrs| attrs.get("align"))
+        .and_then(Value::as_str)
+        .unwrap_or("center");
+    let justify = match align {
+        "left" => "left",
+        "right" => "right",
+        _ => "center",
+    };
+    format!(
+        "<w:p><w:pPr><w:jc w:val=\"{justify}\"/></w:pPr>{}</w:p>",
+        render_image(node, ctx)
+    )
 }
 
 fn render_image(node: &Value, ctx: &mut Ctx) -> String {

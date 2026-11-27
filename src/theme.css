@@ -1973,6 +1973,40 @@ button:focus-visible,
 
 .table-action:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
 .table-action.danger:hover { border-color: rgba(201, 42, 42, 0.25); background: #fff1f1; color: #c92a2a; }
+.table-action:disabled { color: #b8bfcc; background: #f7f8fb; border-color: #eceff5; cursor: not-allowed; }
+.table-action:disabled:hover { color: #b8bfcc; background: #f7f8fb; border-color: #eceff5; }
+
+.image-pop { width: 222px; }
+
+.image-meta {
+  display: flex;
+  justify-content: space-between;
+  margin: 2px 0 8px;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.image-size-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.image-size {
+  height: 27px;
+  padding: 0;
+  border: 1px solid #e6e9f1;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--text-2);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.image-size:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+.image-size.active { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.image-align-title { margin-top: 9px; }
+.image-hint { margin-top: 8px; color: var(--text-3); font-size: 10px; line-height: 1.45; }
 
 .hidden-file { display: none; }
 
@@ -2001,7 +2035,20 @@ button:focus-visible,
 
 .penna-prose pre { white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
 
-.penna-prose .tableWrapper { max-width: 100%; overflow-x: auto; }
+.penna-prose .tableWrapper { max-width: 100%; overflow-x: auto; position: relative; }
+
+.penna-prose .column-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  right: -2px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent-line);
+  pointer-events: none;
+}
+
+.penna-prose .resize-cursor { cursor: col-resize; }
 
 .penna-prose table {
   width: 100%;
@@ -2049,6 +2096,10 @@ button:focus-visible,
   margin: 8px auto 12px;
   border-radius: 2px;
 }
+
+.penna-prose img.doc-image[data-align="left"] { margin-left: 0; margin-right: auto; }
+.penna-prose img.doc-image[data-align="center"] { margin-left: auto; margin-right: auto; }
+.penna-prose img.doc-image[data-align="right"] { margin-left: auto; margin-right: 0; }
 
 .penna-prose img.ProseMirror-selectednode { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 

@@ -252,8 +252,10 @@ const tableMenu = await page.evaluate(() => ({
   actions: document.querySelectorAll(".table-action").length,
   labels: [...document.querySelectorAll(".table-action")].map((node) => node.textContent?.trim()),
 }));
-assert.equal(tableMenu.actions, 8);
+assert.equal(tableMenu.actions, 10);
 assert.ok(tableMenu.labels.includes("下方插行"));
+assert.ok(tableMenu.labels.includes("合并单元格"));
+assert.ok(tableMenu.labels.includes("拆分单元格"));
 await page.screenshot({ path: path.join(out, "103-table-menu.png") });
 await page.click('.table-action:nth-child(2)');
 await sleep(300);

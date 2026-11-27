@@ -4,6 +4,11 @@ export const DocImage = Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      align: {
+        default: "center",
+        parseHTML: (element) => element.getAttribute("data-align") || "center",
+        renderHTML: (attributes) => ({ "data-align": attributes.align || "center" }),
+      },
       width: {
         default: null,
         parseHTML: (element) => {

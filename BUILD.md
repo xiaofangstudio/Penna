@@ -367,6 +367,24 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 
 记录在 `review-0.6.0/install-smoke.txt`。安装包与 exe 均 `NotSigned`；外部 GitHub / FangBox 发布仍未执行。
 
+### 8.14 0.7.0 表格与图片增强
+
+- **表格**：`Table.configure({ resizable: true, allowTableNodeSelection: true })`；菜单新增“合并单元格 / 拆分单元格”两项，按 `mergeCells()` / `splitCell()` 置灰；`.column-resize-handle` 与导出清理已补齐。
+- **图片**：`DocImage` 增加 `align` 属性并渲染 `data-align`；图片面板按 25% / 50% / 75% / 100% / 原始改宽，左 / 中 / 右改对齐；插入按版心限宽。
+- **关键坑**：工具栏点击导致 WebView 失焦，NodeSelection 的 `from` 会落到前一字符；图片面板改为记录“第几张图片”，每次更新重新遍历文档取位置。图片比例在“原始 → 50%”时改用 DOM 图片自然尺寸兜底，不能默认 1:1。
+
+验收：M6 E2E dev / release 全过；M0–M5 dev / release 全过；`cargo test` 9 passed；MCP 7 工具全过（`serverInfo.version=0.7.0`）；控制台 0 错误。
+
+截图：`960-table-selection.png`、`961-table-merged.png`、`962-column-resize.png`、`963-image-panel.png`、`964-table-900.png`、`965-image-inserted.png`、`966-image-900.png`。日志：`m6-e2e-dev.txt`、`m6-e2e-release.txt`、`mcp-test.txt`、`rust-test.txt`、`build-release.log`、`regression/`。
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,217,344 B | `4FF47987547B8DCA896358D4086E0C967ADA8506500243CE0177397AC844EF57` |
+| `Penna_0.7.0_x64-setup.exe` | 1,530,160 B | `B2716C62FFE96892F2D1437C5AF31018005FB9394089719433DE7914F5E594DA` |
+| `Penna-0.7.0-portable-win64.zip` | 1,841,793 B | `AEDE2852AE78B19053DF9297884D2BCB8F4C28625EED3EA968B7BDB723BC4900` |
+
+便携版含 `Penna.exe`、`LICENSE`、`release-0.7.0.sha256`、`release-notes-0.7.0.md`；解压后 exe 哈希与发布件一致，启动标题 `Penna · 文字处理`。NSIS 静默安装退出码 0；安装后 `penna.exe` 4,217,344 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；FileVersion / ProductVersion 均 `0.7.0`；卸载退出码 0，目录删除，HKCU 无残留。安装版 exe 哈希 `D6DF23743E3F801DFA7607C192082103F27E4B20B52A9FF53710804497FBA585`。记录在 `review-0.7.0/install-smoke.txt`。
+
 ## 九 踩坑记录
 
 1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
@@ -412,7 +430,7 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
-*小方工作室 · Penna · 构建与验收 · 0.6.0 · 2026-11-27*
+*小方工作室 · Penna · 构建与验收 · 0.7.0 · 2026-11-27*
 
 
 

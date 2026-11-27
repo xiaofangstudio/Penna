@@ -1,0 +1,8 @@
+INITIAL {"page":{"paper":"A4","widthMm":210,"heightMm":297,"marginTopMm":20,"marginBottomMm":20,"marginLeftMm":25,"marginRightMm":25,"header":"","footer":"第 {page} 页 / 共 {pages} 页","pageNumberAlign":"center","showPageNumber":true,"showRuler":true},"toc":[1,1,1,2,2,3],"headings":[1,1,1,2,2,3],"cards":3,"width":794,"height":1123}
+PANEL1280 {"x":906,"y":94,"w":356,"h":545,"scroll":543,"client":543}
+APPLIED {"page":{"paper":"A5","widthMm":210,"heightMm":148,"marginTopMm":18,"marginBottomMm":18,"marginLeftMm":20,"marginRightMm":20,"header":"Papyra · 内部稿","footer":"第 {page} 页 / 共 {pages} 页","pageNumberAlign":"right","showPageNumber":true,"showRuler":true},"toc":[1,1,2,3,5,6],"headings":[1,1,2,3,5,6],"cards":7,"width":794,"height":559}
+JUMP {"scrollTop":2400,"footer":"第 1 页 / 共 7 页"}
+REOPEN {"page":{"paper":"A5","widthMm":210,"heightMm":148,"marginTopMm":18,"marginBottomMm":18,"marginLeftMm":20,"marginRightMm":20,"header":"Papyra · 内部稿","footer":"第 {page} 页 / 共 {pages} 页","pageNumberAlign":"right","showPageNumber":true,"showRuler":true},"toc":[1,1,2,3,5,6],"headings":[1,1,2,3,5,6],"cards":7,"width":794,"height":559}
+PANEL900 {"x":562,"y":82,"w":328,"h":486,"scroll":484,"client":484}
+ERRORS []
+M2 PAGE E2E OK

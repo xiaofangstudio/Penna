@@ -46,6 +46,9 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose hr { border: 0; border-top: .6pt solid #d5dbe9; margin: 1em 0; }
 .penna-prose a { color: #3b5bdb; text-decoration: underline; }
 .penna-prose img { max-width: 100%; height: auto; display: block; margin: .5em 0; }
+.penna-prose img[data-align="left"] { margin-left: 0; margin-right: auto; }
+.penna-prose img[data-align="center"] { margin-left: auto; margin-right: auto; }
+.penna-prose img[data-align="right"] { margin-left: auto; margin-right: 0; }
 .penna-prose table { width: 100%; border-collapse: collapse; margin: .6em 0; table-layout: fixed; }
 .penna-prose th, .penna-prose td { border: .5pt solid #c8cfdd; padding: .25em .4em; vertical-align: top; font-size: 10.5pt; }
 .penna-prose th { background: #f2f5fa; font-weight: 700; }
@@ -74,6 +77,8 @@ export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtml
   blocks.forEach((block, index) => {
     const clone = block.cloneNode(true) as HTMLElement;
     clone.querySelectorAll(".page-gap").forEach((gap) => gap.remove());
+    clone.querySelectorAll(".column-resize-handle").forEach((handle) => handle.remove());
+    clone.querySelectorAll(".resize-cursor").forEach((node) => node.classList.remove("resize-cursor"));
     clone.querySelectorAll("[contenteditable]").forEach((node) => node.removeAttribute("contenteditable"));
     clone.querySelectorAll(".ProseMirror-selectednode, .selectedCell, .is-editor-empty").forEach((node) => {
       node.classList.remove("ProseMirror-selectednode", "selectedCell", "is-editor-empty");

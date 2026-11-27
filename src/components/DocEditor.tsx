@@ -155,7 +155,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         HTMLAttributes: { class: "doc-link", target: "_blank", rel: "noopener noreferrer nofollow" },
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
-      Table.configure({ resizable: false, allowTableNodeSelection: true }),
+      Table.configure({ resizable: true, allowTableNodeSelection: true }),
       TableRow,
       TableHeader,
       TableCell,
@@ -618,6 +618,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     setImageBusy(true);
     try {
       const payload = await imageToDataUrl(file);
+      const maxWidth = Math.max(120, editor.view.dom.clientWidth - 2);
+      const scale = Math.min(1, maxWidth / payload.width);
       editor
         .chain()
         .focus()
@@ -626,8 +628,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           attrs: {
             src: payload.src,
             alt: file.name.replace(/\.(png|jpe?g|webp|gif)$/i, ""),
-            width: payload.width,
-            height: payload.height,
+            width: Math.round(payload.width * scale),
+            height: Math.round(payload.height * scale),
+            align: "center",
           },
         })
         .run();

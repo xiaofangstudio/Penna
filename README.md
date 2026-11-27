@@ -609,7 +609,52 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 
 完整记录在 `review-0.6.0/install-smoke.txt`。
 
-*小方工作室 · Penna · 0.6.0 查找替换 ｜ Papyra 办公套件 ｜ 2026-11-27*
+## 十八 M6：表格与图片增强（0.7.0）
+
+### 18.1 功能
+
+- **合并单元格**：ProseMirror 表格开启 `resizable` 与 `allowTableNodeSelection`；从 A 拖到 B 形成 CellSelection 后“合并单元格”启用，合并首行变为 `colspan=2`，A/B 两段文字都保留在合并单元格内。
+- **拆分单元格**：选中合并单元格启用“拆分单元格”，恢复为 3 个单元格；普通单元格下按钮置灰。
+- **列宽拖拽**：拖动首列边界后首列 `colwidth=[247]`；主题补齐 `.column-resize-handle` / `.resize-cursor`，导出 HTML 前移除手柄，不写入文档。
+- **图片宽度**：图片设置面板提供 25% / 50% / 75% / 100% / 原始尺寸。606px 版心下 50% 写入 `width=303`、`height=175`，520:300 比例不变；切换“原始”清空宽高；再次 50% 仍按原图比例，不再变成正方形。
+- **图片对齐**：图片块新增 `align` 属性（默认 center），面板左 / 中 / 右直接改节点属性；主题用 `data-align` 控制块级 margin，不再依赖段落 TextAlign。
+- **插入限宽**：`pickImage` 按 `editor.view.dom.clientWidth - 2` 限宽、按原图比例缩放、默认居中；520×300 样图在 606px 版心下插入为 520×300。
+- **900 宽**：表格菜单 595–797 / 95–315，图片面板靠右不越界；图片在本页可视区内完整显示。
+
+### 18.2 关键实现
+
+- `FormatBar` 图片面板按“图片序号”定位，而不是缓存 NodeSelection 的 `from`。工具栏点击会让 WebView 失焦并把选择落到前一段落，位置会从 74 漂到 75；改为记录第几张图片并在每次更新时遍历文档重新取位置，面板在第一次改宽后不再消失。
+- 图片比例优先用节点 `width/height`，原始尺寸后回退到对应 DOM 图片的 `naturalWidth/naturalHeight`，最后才用 520:300，避免“原始 → 50%”时比例丢失。
+- `pageHtml.ts` 导出 CSS 增加 `data-align` margin，文档导出移除拖拽手柄。
+- Rust `docx.rs` 的 `render_image_block` 按 `align` 输出 `<w:jc w:val="left|center|right"/>`。
+
+### 18.3 验收
+
+- **M6 E2E**：表格选中 / 合并 / 拆分 / 列宽；图片 50% / 25% / 原始 / 50% / 左 / 中；HTML 断言 `colspan=2`、图片宽度、`data-align=center`、无手柄；docx 导出 10,987 B；新插入图片 520×300；900 宽面板不越界；控制台 0 错误。
+- **回归**：M0–M5 在 dev 与 0.7.0 release 上全部重跑通过。M1 表格菜单断言由 8 项更新为 10 项（新增合并 / 拆分）。
+- **Rust / MCP**：`cargo test` 9 passed；MCP 7 工具全过，`serverInfo.version` 为 `0.7.0`。
+- **构建**：Web 177 modules、主 JS 607.23 kB、CSS 43.03 kB；release 1m19s，NSIS 1.46 MiB。
+
+正式截图在 `review-0.7.0/`：`960-table-selection.png`、`961-table-merged.png`、`962-column-resize.png`、`963-image-panel.png`、`964-table-900.png`、`965-image-inserted.png`、`966-image-900.png`、`967-welcome.png`。日志：`m6-e2e-dev.txt`、`m6-e2e-release.txt`、`mcp-test.txt`、`rust-test.txt`、`build-release.log`、`regression/`。
+
+### 18.4 已知边界
+
+- 合并 / 拆分沿用 ProseMirror 表格模型，只处理矩形相邻选区；复杂跨行跨列合并受模型约束。
+- 图片宽度按当前版心百分比写入绝对值，切换纸张后不自动重算，可重新点预设。
+- 图片对齐是块级属性，只影响图片自身，不再随所在段落对齐。
+- 拖拽手柄只在编辑态存在，导出 HTML / docx 均不写入。
+
+### 18.5 产物（v0.7.0）
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,217,344 B（4.02 MiB） | `4FF47987547B8DCA896358D4086E0C967ADA8506500243CE0177397AC844EF57` |
+| `Penna_0.7.0_x64-setup.exe` | 1,530,160 B（1.46 MiB） | `B2716C62FFE96892F2D1437C5AF31018005FB9394089719433DE7914F5E594DA` |
+| `Penna-0.7.0-portable-win64.zip` | 1,841,793 B（1.76 MiB） | `AEDE2852AE78B19053DF9297884D2BCB8F4C28625EED3EA968B7BDB723BC4900` |
+
+产物已复制到 `Penna/` 与套件根目录；`release-0.7.0.sha256` / `release-penna-0.7.0.sha256` 已写入；0.3.0–0.6.0 安装包保留作历史。
+
+*小方工作室 · Penna · 0.7.0 表格与图片增强 ｜ Papyra 办公套件 ｜ 2026-11-27*
 
 
 

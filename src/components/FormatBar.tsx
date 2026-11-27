@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { NodeSelection } from "@tiptap/pm/state";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/core";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icons";
 
-type Popover = "color" | "highlight" | "table" | "link" | null;
+type Popover = "color" | "highlight" | "table" | "link" | "image" | null;
 
 const TEXT_COLORS = [
   { value: "#222733", label: "墨黑" },
@@ -60,6 +62,7 @@ export function FormatBar({
   const [open, setOpen] = useState<Popover>(null);
   const [linkValue, setLinkValue] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
+  const [imageIndex, setImageIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -78,10 +81,44 @@ export function FormatBar({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!editor) return;
+    const selection = editor.state.selection;
+    if (selection instanceof NodeSelection && selection.node.type.name === "image") {
+      let index = -1;
+      let count = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "image") {
+          if (node === selection.node && index < 0) index = count;
+          count += 1;
+        }
+      });
+      if (index >= 0) setImageIndex(index);
+    }
+  }, [editor, revision]);
+
   if (!editor) return <div className="format-bar" />;
   void revision;
 
   const inTable = editor.isActive("table");
+  const inImage =
+    editor.state.selection instanceof NodeSelection &&
+    editor.state.selection.node.type.name === "image";
+  const locateImage = () => {
+    if (imageIndex == null) return null;
+    const images: { node: PMNode; position: number }[] = [];
+    editor.state.doc.descendants((node, position) => {
+      if (node.type.name === "image") images.push({ node, position });
+    });
+    return images[imageIndex] ?? null;
+  };
+  const imageHit = locateImage();
+  const imageNode = imageHit?.node ?? null;
+  const imageAttrs = imageNode?.type.name === "image" ? imageNode.attrs : {};
+  const imageWidth = Number(imageAttrs.width) || 0;
+  const imageHeight = Number(imageAttrs.height) || 0;
+  const textWidth = Math.max(1, editor.view.dom.clientWidth);
+  const imagePercent = imageWidth ? Math.round((imageWidth / textWidth) * 100) : 0;
   const currentSize = (editor.getAttributes("textStyle").fontSize as string | undefined) ?? "";
   const currentFamily = (editor.getAttributes("textStyle").fontFamily as string | undefined) ?? "";
   const currentColor = (editor.getAttributes("textStyle").color as string | undefined) ?? "";
@@ -106,13 +143,51 @@ export function FormatBar({
     setOpen(null);
   };
 
-  const tableActions = [
+  const updateImageAttrs = (patch: Record<string, unknown>) => {
+    const hit = locateImage();
+    if (!hit) return;
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(hit.position, undefined, { ...hit.node.attrs, ...patch }));
+  };
+
+  const setImageWidth = (percent: number) => {
+    if (percent === 0) {
+      updateImageAttrs({ width: null, height: null });
+      return;
+    }
+    const domImage =
+      imageIndex == null ? null : (editor.view.dom.querySelectorAll("img.doc-image")[imageIndex] as HTMLImageElement | null);
+    const ratio =
+      imageWidth && imageHeight
+        ? imageHeight / imageWidth
+        : domImage?.naturalWidth
+          ? domImage.naturalHeight / domImage.naturalWidth
+          : 300 / 520;
+    const width = Math.max(80, Math.round((textWidth * percent) / 100));
+    const height = Math.max(1, Math.round(width * ratio));
+    updateImageAttrs({ width, height });
+  };
+
+  const setImageAlign = (align: "left" | "center" | "right") => {
+    updateImageAttrs({ align });
+  };
+
+  const tableActions: { label: string; run: () => unknown; danger?: boolean; disabled?: boolean }[] = [
     { label: "上方插行", run: () => editor.chain().focus().addRowBefore().run() },
     { label: "下方插行", run: () => editor.chain().focus().addRowAfter().run() },
     { label: "左侧插列", run: () => editor.chain().focus().addColumnBefore().run() },
     { label: "右侧插列", run: () => editor.chain().focus().addColumnAfter().run() },
     { label: "删除行", run: () => editor.chain().focus().deleteRow().run() },
     { label: "删除列", run: () => editor.chain().focus().deleteColumn().run() },
+    {
+      label: "合并单元格",
+      run: () => editor.chain().focus().mergeCells().run(),
+      disabled: !editor.can().mergeCells(),
+    },
+    {
+      label: "拆分单元格",
+      run: () => editor.chain().focus().splitCell().run(),
+      disabled: !editor.can().splitCell(),
+    },
     { label: "切换标题行", run: () => editor.chain().focus().toggleHeaderRow().run() },
     { label: "删除表格", run: () => editor.chain().focus().deleteTable().run(), danger: true },
   ];
@@ -302,7 +377,7 @@ export function FormatBar({
                 {inTable ? (
                   <div className="table-action-grid">
                     {tableActions.map((action) => (
-                      <button key={action.label} className={`table-action ${action.danger ? "danger" : ""}`} onClick={() => { action.run(); setOpen(null); }}>
+                      <button key={action.label} className={`table-action ${action.danger ? "danger" : ""}`} disabled={action.disabled} onClick={() => { action.run(); setOpen(null); }}>
                         {action.label}
                       </button>
                     ))}
@@ -329,9 +404,63 @@ export function FormatBar({
               </div>
             ) : null}
           </div>
-          <button className="tool-btn" title="插入图片" onClick={onImage}>
-            <Icon name="image" size={17} />
-          </button>
+          <div className="fmt-anchor">
+            <button
+              className={`tool-btn ${inImage || open === "image" ? "active" : ""}`}
+              title={inImage || open === "image" ? "图片设置" : "插入图片"}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (inImage) {
+                  setOpen(open === "image" ? null : "image");
+                } else if (open === "image") {
+                  setOpen(null);
+                } else {
+                  onImage();
+                }
+              }}
+            >
+              <Icon name="image" size={17} />
+            </button>
+            {open === "image" && imageNode?.type.name === "image" ? (
+              <div className="fmt-popover image-pop">
+                <div className="fmt-pop-title">图片设置</div>
+                <div className="image-meta">
+                  <span>{imageWidth ? `宽 ${imageWidth}px` : "原始尺寸"}</span>
+                  <span>版心 {textWidth}px</span>
+                </div>
+                <div className="image-size-grid">
+                  {[
+                    { label: "25%", value: 25 },
+                    { label: "50%", value: 50 },
+                    { label: "75%", value: 75 },
+                    { label: "100%", value: 100 },
+                    { label: "原始", value: 0 },
+                  ].map((item) => (
+                    <button
+                      key={item.value}
+                      className={`image-size ${Math.abs(imagePercent - item.value) <= 2 ? "active" : ""}`}
+                      onClick={() => setImageWidth(item.value)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="fmt-pop-title image-align-title">对齐</div>
+                <div className="align-toggle" role="group" aria-label="图片对齐">
+                  {(["left", "center", "right"] as const).map((align) => (
+                    <button
+                      key={align}
+                      className={(imageAttrs.align ?? "center") === align ? "active" : ""}
+                      onClick={() => setImageAlign(align)}
+                    >
+                      {align === "left" ? "左" : align === "center" ? "中" : "右"}
+                    </button>
+                  ))}
+                </div>
+                <div className="image-hint">改宽度会保持原图比例；原始尺寸受版心宽度限制。</div>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>
