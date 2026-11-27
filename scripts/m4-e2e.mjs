@@ -148,6 +148,7 @@ const expectedPages = await page.evaluate(() => window.__penna.editor.pages());
 if (pageCount !== expectedPages) throw new Error(`HTML 页数与分页不一致：${pageCount} vs ${expectedPages}`);
 if (!html.includes("page-header") || !html.includes("第 1 页 / 共")) throw new Error("HTML 缺少页眉或页码");
 if (html.includes("comment-panel") || html.includes("doc-bar")) throw new Error("HTML 混入了应用界面");
+if (html.includes("doc-comment") || html.includes("data-comment-id")) throw new Error("HTML 泄漏了批注标记");
 const md = fs.readFileSync(markdownPath, "utf8");
 if (!md.startsWith("# ") || !md.includes("## ")) throw new Error("Markdown 缺少标题层级");
 if (!/\|\s*---/.test(md)) throw new Error("Markdown 缺少表格");

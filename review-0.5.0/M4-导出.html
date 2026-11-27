@@ -44,7 +44,6 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose .doc-toc-page { color: #7a8394; }
 .penna-prose .doc-toc-row.level-2 { padding-left: 8pt; }
 .penna-prose .doc-toc-row.level-3, .penna-prose .doc-toc-row.level-4, .penna-prose .doc-toc-row.level-5, .penna-prose .doc-toc-row.level-6 { padding-left: 16pt; }
-.penna-prose .doc-comment { background: none; }
 @page { size: var(--page-size); margin: 0; }
 @media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
 @media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }
@@ -55,11 +54,11 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
   <div class="page-header"><span>M4-批注</span><span>PENNA</span></div>
   <div class="page-content"><div class="penna-prose"><h1>M1 能写：富文本、表格与图片</h1>
 <h4><span style="color: rgb(201, 42, 42);">第一段：正文样式与颜色测试。选中这一段，换成标题或换一种颜色。</span></h4>
-<h4><span data-comment-id="c-mwy832nz-c5a2b" class="doc-comment">四、块级样式</span></h4>
+<h4>四、块级样式</h4>
 <blockquote><p>引用不是装饰，是把别人的话放在自己的纸面上。</p></blockquote>
 <pre class="doc-code"><code>const page = { size: 'A4', flow: 'top-to-bottom' };</code></pre>
 <ul><li><p>无序：纸、字、页</p></li><li><p>有序：写、排、存</p></li></ul>
-<h5><span data-comment-id="c-mwy834by-ltrw1" class="doc-comment">五、字符样式</span></h5>
+<h5>五、字符样式</h5>
 <p><strong>加粗</strong>、<em>斜体</em>、<u>下划线</u>、<s>删除线</s>、<span style="color: rgb(59, 91, 219);">靛蓝字</span>、<mark data-color="#ffe066" style="background-color: rgb(255, 224, 102); color: inherit;">高亮</mark>、上标 <sup>2</sup>、下标 <sub>2</sub>、<a target="_blank" rel="noopener noreferrer nofollow" class="doc-link" href="https://example.com">一个链接</a>。</p>
 <table style="min-width: 75px;"><colgroup><col style="min-width: 25px;"><col style="min-width: 25px;"><col style="min-width: 25px;"></colgroup><tbody><tr><th colspan="1" rowspan="1"><p>项目</p></th><th colspan="1" rowspan="1"><p>状态</p></th><th colspan="1" rowspan="1"><p>备注</p></th></tr><tr><td colspan="1" rowspan="1"><p>富文本</p></td><td colspan="1" rowspan="1"><p>完成</p></td><td colspan="1" rowspan="1"><p>H1–H6 / 引用 / 代码</p></td></tr><tr><td colspan="1" rowspan="1"><p>表格</p></td><td colspan="1" rowspan="1"><p>完成</p></td><td colspan="1" rowspan="1"><p>增删行列</p></td></tr></tbody></table>
 <p>第 1 段。纸张的版心固定，段落自然向下流；分页只发生在块与块之间，表格和图片会整体留在同一页。</p>

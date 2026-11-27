@@ -58,7 +58,6 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose .doc-toc-page { color: #7a8394; }
 .penna-prose .doc-toc-row.level-2 { padding-left: 8pt; }
 .penna-prose .doc-toc-row.level-3, .penna-prose .doc-toc-row.level-4, .penna-prose .doc-toc-row.level-5, .penna-prose .doc-toc-row.level-6 { padding-left: 16pt; }
-.penna-prose .doc-comment { background: none; }
 @page { size: var(--page-size); margin: 0; }
 @media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
 @media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }
@@ -78,6 +77,10 @@ export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtml
     clone.querySelectorAll("[contenteditable]").forEach((node) => node.removeAttribute("contenteditable"));
     clone.querySelectorAll(".ProseMirror-selectednode, .selectedCell, .is-editor-empty").forEach((node) => {
       node.classList.remove("ProseMirror-selectednode", "selectedCell", "is-editor-empty");
+    });
+    clone.querySelectorAll("span.doc-comment").forEach((span) => {
+      const text = Array.from(span.childNodes);
+      span.replaceWith(...text);
     });
     clone.classList.remove("ProseMirror-selectednode");
     groups[pageOf(index) - 1].nodes.push(clone.outerHTML);
