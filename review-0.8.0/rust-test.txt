@@ -1,0 +1,29 @@
+   Compiling penna v0.8.0 (D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.81s
+     Running unittests src\lib.rs (target\debug\deps\penna_lib-011301dfc4faa816.exe)
+
+running 10 tests
+test docx::tests::reports_unsupported_content ... ok
+test export::tests::rejects_relative_text_path ... ok
+test tests::rejects_relative_paths ... ok
+test tests::rejects_plain_file ... ok
+test export::tests::writes_text_to_absolute_path ... ok
+test tests::writes_and_reads_package ... ok
+test tests::appends_penna_extension ... ok
+test docx::tests::exports_custom_paragraph_styles ... ok
+test docx::tests::exports_and_imports_basic_docx ... ok
+test export::tests::prints_pdf_when_edge_is_available ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.86s
+
+     Running unittests src\main.rs (target\debug\deps\penna-cf387aed23b61281.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests penna_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

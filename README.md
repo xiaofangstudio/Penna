@@ -30,7 +30,7 @@
 
 ### 二期
 - 修订模式（track changes，OOXML 修订模型——工作量相当于一个独立功能，单独立项做）
-- 样式集管理（自定义样式、样式继承）
+- ✅ 样式集管理（0.8.0 已完成；自定义段落样式、全篇联动、随文档保存）
 - 脚注尾注、题注编号联动、交叉引用
 - 深色模式（UI 层）
 - 邮件合并（配 Soroban 数据源——家族联动卖点）
@@ -655,6 +655,57 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 产物已复制到 `Penna/` 与套件根目录；`release-0.7.0.sha256` / `release-penna-0.7.0.sha256` 已写入；0.3.0–0.6.0 安装包保留作历史。
 
 *小方工作室 · Penna · 0.7.0 表格与图片增强 ｜ Papyra 办公套件 ｜ 2026-11-27*
+
+## 十九 M7：自定义段落样式集（0.8.0）
+
+### 19.1 功能
+
+- **样式集**：内置「摘要」「引文」「小标题」三套示例，可新建、编辑、删除，上限 24 套；列表显示样式名、基准类型与当前文档使用段数。
+- **套用**：选中一段或多段后点样式菜单中的自定义样式，正文段落自动转换为样式对应的正文 / 标题 1 / 标题 2 / 标题 3；标题也可套回正文。
+- **全篇联动**：编辑样式字号、颜色、字体、行高、段前段后、粗斜体或对齐并保存后，文档内所有同编号段落立即重排，无需逐段重套。
+- **随文档保存**：每个段落节点携带完整样式快照，`.penna` 重开后样式不丢；打开外部文档时，文档内已用样式自动并入本机样式簿。
+- **导出保留**：HTML 写 `data-penna-style` / `data-style-name` 与内联样式；docx 生成 `PennaStyleN` 段落样式，保留字体、字号、颜色、对齐、行距、段前段后与大纲级别。
+- **交互**：新建样式保存后保持选中；删除需二次确认并清理全篇同编号节点；未保存的新建样式禁用删除；样式集面板 Esc 可关。
+
+### 19.2 关键实现
+
+- `src/lib/styles.ts` 定义 `BlockStyle`：`base` 为 `body / h1 / h2 / h3`，字段含名称、字体、字号、颜色、粗斜体、对齐、行高、段前段后；默认样式为摘要（宋体 14px #596273、两端对齐、行高 1.7）、引文（楷体 15px）、小标题（标题 3、黑体 18px 粗体）。样式簿存 `localStorage` 键 `penna:styles:v1`，读写做字段校验与 24 条截断。
+- `src/editor/DocStyle.ts` 用 Tiptap 全局属性 `customStyle` 挂在 `paragraph / heading`，解析与渲染 `data-penna-style`、`data-style-name`；`applyBlockStyle` 按选区收集文本块，用 `setNodeMarkup` 同时改节点类型与样式；`updateStyledBlocks` 全篇按 styleId 重写属性；`removeStyledBlocks` 删除样式时清节点；`collectDocumentStyles` 把文档已用样式并入样式簿。
+- 对齐不写进 `styleCss`，避免与 TextAlign 的内联样式冲突；套用时把节点 `textAlign` 设为样式对齐，之后仍可单独改段落对齐，HTML / docx 以节点当前对齐为准。
+- `StylePanel.tsx` 左侧列表 + 右侧表单 + 实时预览；`DocEditor.tsx` 在样式菜单加“自定义样式”区与“管理样式…”，顶栏样式标签显示当前块的自定义样式名。
+- docx 导出先扫描全篇 `customStyle`，按出现顺序生成 `PennaStyle1..N`；`render_paragraph` 优先写该 `pStyle`，`styles.xml` 动态追加 `w:style`，CSS 字体映射为宋体 / 黑体 / 楷体 / 仿宋 / 等线并写入 `w:eastAsia`。
+
+### 19.3 验收
+
+- **M7 E2E**：摘要套到第 2–3 段后标签为「摘要」、字号 14px；面板改 15px 后 JSON 与画布同步；切回内置“正文”后 `customStyle` 清空；新建“重点”（标题 2、19px、#b42318、粗体）后节点为 `heading level=2`；新建“小注”仅保存后仍保持选中，删除后本地样式簿无残留。
+- **持久化与导出**：保存 `.penna` 重开摘要 15px 与重点样式均保留；HTML 7,831 B，含摘要 / 重点名称、15px 与 `rgb(180, 35, 24)`；docx 3,955 B，`document.xml` 有 `PennaStyle1/2`，`styles.xml` 摘要为宋体、`sz=30`、`jc=both`、color `596273`，重点 `outlineLvl=1`、bold、color `b42318`、`sz=38`。
+- **面板与窄屏**：1280 下 780×497.96；900×760 下 bounds left 60 / right 840 / top 131 / bottom 629，不越界；控制台 0 错误。
+- **回归**：M0–M6 在 0.8.0 release 上全部重跑通过；M0 / M1 样式菜单断言由 9 项改为 12 项（3 套默认自定义样式）。
+- **Rust / MCP**：`cargo test` 10 passed（新增自定义样式 docx 单元测试）；MCP 7 工具全过，`serverInfo.version` 为 `0.8.0`。
+- **构建**：Web 180 modules、主 JS 619.96 kB、CSS 49.91 kB；release 3m31s，NSIS 1.47 MiB。
+- **安装**：NSIS 静默安装 / 卸载退出码均 0；安装版 FileVersion / ProductVersion 0.8.0，安装版 MCP 烟测通过；卸载后目录删除、HKCU 无残留。
+
+正式截图在 `review-0.8.0/`：`970-style-menu.png`、`971-style-panel.png`、`972-style-new.png`、`973-style-applied.png`、`974-style-panel-900.png`、`975-style-final.png`、`976-installed-welcome.png`。日志：`m7-style-dev.txt`、`m7-style-release.txt`、`mcp-test.txt`、`mcp-install-smoke.txt`、`rust-test.txt`、`build-release.log`、`regression/`、`install-smoke.txt`。
+
+### 19.4 已知边界
+
+- 样式只管段落与标题块，不含字符级样式；粗体 / 斜体是整段开关。
+- 样式簿存本机 `localStorage`，上限 24 套；未使用的样式不随 `.penna` 跨机器，已使用的样式随节点携带。
+- “基于”只决定套用后的段落类型，不是 Word 的样式继承链；字段是快照，后续改父样式不会级联。
+- 对齐套用时写入段落属性，之后可单独改；导出一节点当前对齐为准。
+- docx 只导出 `PennaStyleN`，导入仍还原为内置正文 / 标题，不重建样式集。
+
+### 19.5 产物（v0.8.0）
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,229,632 B（4.03 MiB） | `61F95EB332CAC3A48FB8CE054DA98064D769FEA685A85A07284BB7C765AE4382` |
+| `Penna_0.8.0_x64-setup.exe` | 1,537,656 B（1.47 MiB） | `F085FE4DA60FB3A960671F3F8BE77C82FD7941DF04117CDA25FF43420B654844` |
+| `Penna-0.8.0-portable-win64.zip` | 1,850,764 B（1.77 MiB） | `38D53A9F21309123C632D2FC2FA9EAB8A56FEB9265457E08E69792D89ABBF6EC` |
+
+产物已复制到 `Penna/` 与套件根目录；`release-0.8.0.sha256` / `release-penna-0.8.0.sha256` 已写入；0.3.0–0.7.0 安装包保留作历史。安装版 exe 因 NSIS 写入 bundle 信息，哈希为 `E8BFF797C40D53B75C5FBE95C579AB4B1312EDBC43B803140BC937B2DB15985D`。
+
+*小方工作室 · Penna · 0.8.0 自定义段落样式集 ｜ Papyra 办公套件 ｜ 2026-11-27*
 
 
 

@@ -428,6 +428,7 @@ export function App() {
         setText: (text: string) => editorRef.current?.setText(text),
         setDocument: (json: JSONContent) => editorRef.current?.setDocument(json),
         selectParagraph: (index: number) => editorRef.current?.selectParagraph(index) ?? false,
+        selectBlocks: (start: number, end: number) => editorRef.current?.selectBlocks(start, end) ?? false,
         getJSON: () => editorRef.current?.getJSON(),
         getText: () => editorRef.current?.getText(),
         focus: (at?: "end") => editorRef.current?.focus(at),

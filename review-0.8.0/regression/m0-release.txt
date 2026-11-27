@@ -1,0 +1,15 @@
+WELCOME OK · 新建 / 打开 / 最近文档 / 无横向溢出
+NEW DOC OK · A4 794×1123 · 1 页 · 占位提示 · 尚未保存
+PAGINATION OK · 8 页 · 7 个分页 · 页眉页脚逐页 · 版心偏移 76px · 4782 字
+PAGE BOUNDARY OK · 第 2 页 / 共 8 页
+STYLE OK · 正文 / H1–H6 / 引用 / 代码块 · 光标在标题 2 时状态同步
+SAVE OK · .penna 目录包 · document.json 32737 B · page.json / comments / media / snapshots
+RECENT OK · M0-E2E · 4782 字 · 今天 19:49
+REOPEN OK · M0-E2E · 8 页 · 第 1 页 / 共 8 页 · 4782 字
+LAYOUT 900 OK · 工具条 303–597 · 纸张 794 · 无溢出
+AUTOSAVE OK · 输入后自动落盘 · 状态回到已保存
+AUTOSAVE UNDO OK · 撤销后再次落盘
+WELCOME 900 OK · 左栏 262 / 面板不越界
+LEAVE GUARD OK · 这份文档还没保存 · 三选项 · 不保存回到欢迎页
+
+ALL PENNA M0 CHECKS PASSED

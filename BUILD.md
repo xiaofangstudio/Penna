@@ -385,6 +385,24 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 
 便携版含 `Penna.exe`、`LICENSE`、`release-0.7.0.sha256`、`release-notes-0.7.0.md`；解压后 exe 哈希与发布件一致，启动标题 `Penna · 文字处理`。NSIS 静默安装退出码 0；安装后 `penna.exe` 4,217,344 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；FileVersion / ProductVersion 均 `0.7.0`；卸载退出码 0，目录删除，HKCU 无残留。安装版 exe 哈希 `D6DF23743E3F801DFA7607C192082103F27E4B20B52A9FF53710804497FBA585`。记录在 `review-0.7.0/install-smoke.txt`。
 
+### 8.15 0.8.0 自定义段落样式集
+
+- **样式模型**：`src/lib/styles.ts` 定义 `BlockStyle` 与三套默认样式，样式簿存 `penna:styles:v1`、上限 24；`DocStyle.ts` 用 `customStyle` 全局属性挂在段落 / 标题，`applyBlockStyle` / `updateStyledBlocks` / `removeStyledBlocks` 分别处理套用、全篇联动与删除清理。
+- **面板与交互**：`StylePanel.tsx` 左侧列表、右侧表单、实时预览；新建保存后保持选中，删除二次确认；900×760 下 bounds 60–840 / 131–629，不越界。
+- **导出**：HTML 写 `data-penna-style` / `data-style-name` 与内联样式；docx 扫描全篇生成 `PennaStyle1..N`，`document.xml` 段落优先写 `pStyle`，`styles.xml` 保留 eastAsia 字体、字号、颜色、对齐、行距、段前段后与 outlineLvl。
+
+验收：M7 E2E dev / release 全过；M0–M6 release 全过；`cargo test` 10 passed（含新增的自定义样式 docx 单元测试）；MCP 7 工具全过（`serverInfo.version=0.8.0`）；NSIS 安装 / 卸载烟测通过，安装版 MCP 通过；控制台 0 错误。
+
+截图：`970-style-menu.png`、`971-style-panel.png`、`972-style-new.png`、`973-style-applied.png`、`974-style-panel-900.png`、`975-style-final.png`、`976-installed-welcome.png`。日志：`m7-style-dev.txt`、`m7-style-release.txt`、`mcp-test.txt`、`mcp-install-smoke.txt`、`rust-test.txt`、`build-release.log`、`regression/`、`install-smoke.txt`。
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,229,632 B | `61F95EB332CAC3A48FB8CE054DA98064D769FEA685A85A07284BB7C765AE4382` |
+| `Penna_0.8.0_x64-setup.exe` | 1,537,656 B | `F085FE4DA60FB3A960671F3F8BE77C82FD7941DF04117CDA25FF43420B654844` |
+| `Penna-0.8.0-portable-win64.zip` | 1,850,764 B | `38D53A9F21309123C632D2FC2FA9EAB8A56FEB9265457E08E69792D89ABBF6EC` |
+
+便携版含 `Penna.exe`、`LICENSE`、`release-0.8.0.sha256`、`release-notes-0.8.0.md`；解压后 exe 哈希与发布件一致，启动标题 `Penna · 文字处理`。NSIS 静默安装退出码 0；安装后 `penna.exe` 4,229,632 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；FileVersion / ProductVersion 均 `0.8.0`；卸载退出码 0，目录删除，HKCU 无残留。安装版 exe 哈希 `E8BFF797C40D53B75C5FBE95C579AB4B1312EDBC43B803140BC937B2DB15985D`。记录在 `review-0.8.0/install-smoke.txt`。
+
 ## 九 踩坑记录
 
 1. **`setContent` 不触发 onUpdate**：程序化灌入长文后字数停在 0。改为监听 `editor.on("transaction")` 且只看 `docChanged`，同时重算字数与分页。
@@ -413,7 +431,7 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 
 ## 十 已知边界
 
-- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐；查找替换在 0.6.0 补齐。
+- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐；查找替换在 0.6.0 补齐；表格合并 / 拆分与图片宽度在 0.7.0 补齐；自定义段落样式集在 0.8.0 补齐。
 - 查找替换只做纯文本，不支持正则 / 通配符 / 段落格式 / 批注 / 页眉页脚 / 目录 / 图片内文字；不跨段或跨单元格；无“区分大小写”开关。
 - 替换文字继承插入位置样式，不保留被替换文字原有的粗体、颜色等字符样式。
 - 批注锚在正文文字上，删除或大段替换被批注文字会留下无锚线程；不做自动重锚，也不对接 Word 批注模型。
@@ -425,12 +443,13 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 - 列表导出为文本前缀 / 缩进，Word 中不能续编；链接地址、目录域不写入；纵向合并不写入，列宽平均分配。
 - 分页按顶层块，超长单块不拆行；整张表比一页高会溢出，不做表内分页。
 - 图片以 data URL 内嵌，`media/` 仍为空；无拖放 / 粘贴截图、裁剪、旋转、环绕。
-- 表格无合并单元格、列宽 / 行高拖动、斜线表头。
+- 表格已支持合并 / 拆分与列宽拖拽；仍无行高拖动、斜线表头、跨页表头重复与表内自动分页。
+- 段落样式只覆盖正文 / 标题块，不含字符级样式与样式继承链；未使用的样式不随 `.penna` 跨机器，样式簿上限 24 套。
 - 原生打开 / 保存对话框已接 `dialog:default` 权限，自动化未点选对话框，走绝对路径接缝。
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
 
-*小方工作室 · Penna · 构建与验收 · 0.7.0 · 2026-11-27*
+*小方工作室 · Penna · 构建与验收 · 0.8.0 · 2026-11-27*
 
 
 

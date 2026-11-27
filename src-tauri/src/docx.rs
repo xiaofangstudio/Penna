@@ -55,6 +55,7 @@ struct Ctx {
     warnings: Vec<Degradation>,
     next_rel: u32,
     next_image: u32,
+    style_ids: HashMap<String, String>,
 }
 
 impl Ctx {
@@ -546,6 +547,73 @@ fn scan_degradations(xml: &str) -> Vec<Degradation> {
     warnings
 }
 
+fn collect_custom_styles(node: &Value, out: &mut Vec<Value>) {
+    let style = node.get("attrs").and_then(|attrs| attrs.get("customStyle"));
+    if let Some(style) = style.and_then(Value::as_object) {
+        if let (Some(id), Some(name)) = (style.get("id").and_then(Value::as_str), style.get("name").and_then(Value::as_str)) {
+            if !out.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(id)) {
+                let mut style = style.clone();
+                style.insert("id".into(), json!(id));
+                style.insert("name".into(), json!(name));
+                out.push(Value::Object(style));
+            }
+        }
+    }
+    if let Some(content) = node.get("content").and_then(Value::as_array) {
+        for child in content {
+            collect_custom_styles(child, out);
+        }
+    }
+}
+
+fn custom_style_element(style: &Value, index: usize) -> String {
+    let name = style.get("name").and_then(Value::as_str).unwrap_or("Penna 样式");
+    let base = style.get("base").and_then(Value::as_str).unwrap_or("body");
+    let level = match base { "h1" => Some(0), "h2" => Some(1), "h3" => Some(2), _ => None };
+    let font = style.get("fontFamily").and_then(Value::as_str).unwrap_or("SimSun").replace('"', "");
+    let font = font.split(',').next().unwrap_or("SimSun").trim().to_string();
+    let east_asia = if font.contains("Songti") || font.contains("SimSun") {
+        "宋体"
+    } else if font.contains("Heiti") || font.contains("YaHei") || font.contains("Sans") {
+        "黑体"
+    } else if font.contains("Kaiti") || font.contains("KaiTi") {
+        "楷体"
+    } else if font.contains("FangSong") {
+        "仿宋"
+    } else if font.contains("DengXian") {
+        "等线"
+    } else {
+        font.as_str()
+    };
+    let size = style.get("fontSize").and_then(Value::as_f64).unwrap_or(16.0);
+    let color = style.get("color").and_then(Value::as_str).unwrap_or("#222733").trim_start_matches('#');
+    let bold = style.get("bold").and_then(Value::as_bool).unwrap_or(false);
+    let italic = style.get("italic").and_then(Value::as_bool).unwrap_or(false);
+    let align = style.get("align").and_then(Value::as_str).unwrap_or("left");
+    let line = style.get("lineHeight").and_then(Value::as_f64).unwrap_or(1.6);
+    let before = style.get("before").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+    let after = style.get("after").and_then(Value::as_f64).unwrap_or(8.0).max(0.0);
+    let jc = match align { "center" => "center", "right" => "right", "justify" => "both", _ => "left" };
+    let outline = level.map(|value| format!("<w:outlineLvl w:val=\"{value}\"/>")).unwrap_or_default();
+    let keep = level.map(|_| "<w:keepNext/>").unwrap_or("");
+    format!(
+        "<w:style w:type=\"paragraph\" w:styleId=\"PennaStyle{}\"><w:name w:val=\"{}\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr>{}<w:jc w:val=\"{}\"/><w:spacing w:before=\"{}\" w:after=\"{}\" w:line=\"{}\" w:lineRule=\"auto\"/>{}</w:pPr><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"{}\"/>{}{}<w:color w:val=\"{}\"/><w:sz w:val=\"{}\"/></w:rPr></w:style>",
+        index + 1,
+        esc(name),
+        keep,
+        jc,
+        (before * 15.0).round() as i32,
+        (after * 15.0).round() as i32,
+        (line * 240.0).round() as i32,
+        outline,
+        esc(east_asia),
+        if bold { "<w:b/>" } else { "" },
+        if italic { "<w:i/>" } else { "" },
+        esc(color),
+        (size * 2.0).round() as i32
+    )
+}
+
 pub fn export_docx(path: &str, document: &Value, page: &Value) -> Result<DocxExportResult, String> {
     let target = PathBuf::from(path);
     if !target.is_absolute() {
@@ -561,6 +629,13 @@ pub fn export_docx(path: &str, document: &Value, page: &Value) -> Result<DocxExp
     }
 
     let mut ctx = Ctx::default();
+    let mut custom_styles: Vec<Value> = Vec::new();
+    collect_custom_styles(document, &mut custom_styles);
+    for (index, style) in custom_styles.iter().enumerate() {
+        if let Some(id) = style.get("id").and_then(Value::as_str) {
+            ctx.style_ids.insert(id.to_string(), format!("PennaStyle{}", index + 1));
+        }
+    }
     let content = document.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
     render_blocks(content, &mut ctx);
     let body = format!("<w:body>{}{}</w:body>", ctx.body, section_xml(page, true));
@@ -601,7 +676,7 @@ pub fn export_docx(path: &str, document: &Value, page: &Value) -> Result<DocxExp
         ("_rels/.rels".into(), root_rels().into_bytes()),
         ("word/document.xml".into(), document_xml.into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels_xml.into_bytes()),
-        ("word/styles.xml".into(), styles_xml().into_bytes()),
+        ("word/styles.xml".into(), styles_xml(&custom_styles).into_bytes()),
         ("docProps/core.xml".into(), core_xml(&document_title(document)).into_bytes()),
         ("docProps/app.xml".into(), app_xml().into_bytes()),
     ];
@@ -748,8 +823,15 @@ fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) 
 
 fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Option<&str>, indent: i32) -> String {
     let align = node.get("attrs").and_then(|attrs| attrs.get("textAlign")).and_then(Value::as_str);
+    let custom_style = node
+        .get("attrs")
+        .and_then(|attrs| attrs.get("customStyle"))
+        .and_then(|style| style.get("id"))
+        .and_then(Value::as_str)
+        .and_then(|id| ctx.style_ids.get(id))
+        .map(String::as_str);
     let mut props = String::new();
-    if let Some(style) = style {
+    if let Some(style) = custom_style.or(style) {
         props.push_str(&format!("<w:pStyle w:val=\"{style}\"/>"));
     }
     if let Some(align) = align {
@@ -973,10 +1055,16 @@ fn root_rels() -> String {
     )
 }
 
-fn styles_xml() -> String {
-    format!(
+fn styles_xml(custom_styles: &[Value]) -> String {
+    let base = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W_NS}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"宋体\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"160\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"100\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style></w:styles>"
-    )
+    );
+    let extra = custom_styles
+        .iter()
+        .enumerate()
+        .map(|(index, style)| custom_style_element(style, index))
+        .collect::<String>();
+    base.replace("</w:styles>", &format!("{extra}</w:styles>"))
 }
 
 fn core_xml(title: &str) -> String {
@@ -1029,6 +1117,48 @@ mod tests {
         assert!(imported.text.contains("标题"));
         assert!(imported.text.contains("正文"));
         assert_eq!(imported.page.as_ref().and_then(|value| value.get("header")).and_then(Value::as_str), Some("页眉"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_custom_paragraph_styles() {
+        let path = temp_path("styles");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "attrs": { "customStyle": {
+                    "id": "ps-abstract", "name": "摘要", "base": "body", "fontFamily": "Songti SC, SimSun, serif",
+                    "fontSize": 15.0, "color": "#596273", "bold": false, "italic": false,
+                    "align": "justify", "lineHeight": 1.7, "before": 0.0, "after": 14.0
+                } }, "content": [{ "type": "text", "text": "摘要段" }] },
+                { "type": "heading", "attrs": { "level": 2, "customStyle": {
+                    "id": "ps-focus", "name": "重点", "base": "h2", "fontFamily": "Heiti SC",
+                    "fontSize": 19.0, "color": "#b42318", "bold": true, "italic": false,
+                    "align": "left", "lineHeight": 1.5, "before": 12.0, "after": 8.0
+                } }, "content": [{ "type": "text", "text": "重点段" }] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297, "marginTop": 25, "marginRight": 25, "marginBottom": 25, "marginLeft": 25 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        let mut styles_xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut document_xml).unwrap();
+        archive.by_name("word/styles.xml").unwrap().read_to_string(&mut styles_xml).unwrap();
+        assert!(document_xml.contains("<w:pStyle w:val=\"PennaStyle1\"/>"));
+        assert!(document_xml.contains("<w:pStyle w:val=\"PennaStyle2\"/>"));
+        assert!(styles_xml.contains("w:styleId=\"PennaStyle1\""));
+        assert!(styles_xml.contains("<w:name w:val=\"摘要\"/>"));
+        assert!(styles_xml.contains("w:eastAsia=\"宋体\""));
+        assert!(styles_xml.contains("<w:jc w:val=\"both\"/>"));
+        assert!(styles_xml.contains("<w:color w:val=\"596273\"/>"));
+        assert!(styles_xml.contains("<w:sz w:val=\"30\"/>"));
+        assert!(styles_xml.contains("<w:name w:val=\"重点\"/>"));
+        assert!(styles_xml.contains("<w:outlineLvl w:val=\"1\"/>"));
+        assert!(styles_xml.contains("<w:b/>"));
+        assert!(styles_xml.contains("<w:color w:val=\"b42318\"/>"));
+        assert!(styles_xml.contains("<w:sz w:val=\"38\"/>"));
         let _ = std::fs::remove_file(path);
     }
 

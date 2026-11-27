@@ -23,6 +23,8 @@ import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
 import { DocToc, type TocItem } from "../editor/DocToc";
 import { DocComment } from "../editor/DocComment";
+import { DocStyled, applyBlockStyle, collectDocumentStyles, currentBlockStyle, removeStyledBlocks, updateStyledBlocks } from "../editor/DocStyle";
+import { loadStyleBook, mergeStyleBook, saveStyleBook, styleDetail, type BlockStyle } from "../lib/styles";
 import { SearchHighlight, findMatches } from "../editor/search";
 import { buildPageHtml } from "../editor/pageHtml";
 import { Typography } from "../editor/Typography";
@@ -31,6 +33,7 @@ import { FormatBar } from "./FormatBar";
 import { PagePanel } from "./PagePanel";
 import { CommentsPanel } from "./CommentsPanel";
 import { FindReplacePanel } from "./FindReplacePanel";
+import { StylePanel } from "./StylePanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -40,6 +43,7 @@ export type EditorHandle = {
   setText: (text: string) => void;
   setDocument: (json: JSONContent) => void;
   selectParagraph: (index: number) => boolean;
+  selectBlocks: (start: number, end: number) => boolean;
   insertToc: () => string;
   refreshToc: () => string;
   tocInfo: () => { count: number; items: TocItem[] };
@@ -123,6 +127,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [words, setWords] = useState(0);
   const [chars, setChars] = useState(0);
   const [styleOpen, setStyleOpen] = useState(false);
+  const [stylePanelOpen, setStylePanelOpen] = useState(false);
+  const [styleBook, setStyleBook] = useState<BlockStyle[]>(() => loadStyleBook());
+  const [activeStyleId, setActiveStyleId] = useState<string | null>(null);
   const [pageOpen, setPageOpen] = useState(false);
   const [docxOpen, setDocxOpen] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
@@ -155,6 +162,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         HTMLAttributes: { class: "doc-link", target: "_blank", rel: "noopener noreferrer nofollow" },
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
+      DocStyled,
       Table.configure({ resizable: true, allowTableNodeSelection: true }),
       TableRow,
       TableHeader,
@@ -431,6 +439,21 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       editor.chain().focus().setTextSelection({ from, to }).run();
       return true;
     },
+    selectBlocks: (start: number, end: number) => {
+      if (!editor) return false;
+      let from = 0;
+      let to = 0;
+      let found = false;
+      editor.state.doc.forEach((node, offset, itemIndex) => {
+        if (itemIndex < start || itemIndex > end) return;
+        if (!found) from = offset + 1;
+        to = Math.max(from, offset + node.nodeSize - 1);
+        found = true;
+      });
+      if (!found) return false;
+      editor.chain().focus().setTextSelection({ from, to }).run();
+      return true;
+    },
     insertToc: () => {
       handleToc();
       return currentToc().count > 0 ? "inserted" : "empty";
@@ -570,6 +593,15 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   }, [findOpen]);
 
   useEffect(() => {
+    if (!stylePanelOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setStylePanelOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [stylePanelOpen]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       if (event.key.toLowerCase() === "s") {
@@ -600,9 +632,25 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     ? [1, 2, 3, 4, 5, 6].find((level) => editor.isActive("heading", { level })) ??
       (editor.isActive("blockquote") ? -1 : editor.isActive("codeBlock") ? -2 : 0)
     : 0;
-  const styleLabel = STYLE_OPTIONS.find((option) => option.level === headingLevel)?.label ?? "正文";
+  const activeStyle = currentBlockStyle(editor);
+  const styleLabel = activeStyle?.name ?? STYLE_OPTIONS.find((option) => option.level === headingLevel)?.label ?? "正文";
+  const usedStyles = editor ? collectDocumentStyles(editor.state.doc) : [];
+  const customStyles = mergeStyleBook(styleBook, usedStyles);
+  const styleCounts: Record<string, number> = {};
+  if (editor) {
+    editor.state.doc.descendants((node) => {
+      if (node.type.name !== "paragraph" && node.type.name !== "heading") return;
+      const style = node.attrs.customStyle as BlockStyle | null;
+      if (style?.id) styleCounts[style.id] = (styleCounts[style.id] ?? 0) + 1;
+    });
+  }
   const stride = metrics.pageHeight + PAGE_GAP_PX;
   const canvasHeight = pages * stride - PAGE_GAP_PX + 64;
+
+  const persistStyleBook = (next: BlockStyle[]) => {
+    setStyleBook(next);
+    saveStyleBook(next);
+  };
 
   const changeStyle = (level: number) => {
     if (!editor) return;
@@ -610,7 +658,34 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     else if (level === -1) editor.chain().focus().setBlockquote().run();
     else if (level === -2) editor.chain().focus().setCodeBlock().run();
     else editor.chain().focus().setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run();
+    if (level >= 0) applyBlockStyle(editor, null);
+    setActiveStyleId(null);
     setStyleOpen(false);
+  };
+
+  const saveStyle = (style: BlockStyle) => {
+    const existing = styleBook.findIndex((item) => item.id === style.id);
+    const next = existing >= 0 ? styleBook.map((item) => (item.id === style.id ? style : item)) : [...styleBook, style];
+    persistStyleBook(next.slice(0, 24));
+    if (existing < 0) setActiveStyleId(style.id);
+  };
+
+  const applyStyle = (style: BlockStyle) => {
+    if (!editor) return;
+    applyBlockStyle(editor, style);
+    setActiveStyleId(style.id);
+    setStyleOpen(false);
+  };
+
+  const editStyle = (style: BlockStyle) => {
+    if (!editor) return;
+    updateStyledBlocks(editor, style);
+  };
+
+  const deleteStyle = (id: string) => {
+    persistStyleBook(styleBook.filter((item) => item.id !== id));
+    if (editor) removeStyledBlocks(editor, id);
+    if (activeStyleId === id) setActiveStyleId(null);
   };
 
   const pickImage = async (file: File | undefined) => {
@@ -710,17 +785,53 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             </button>
             {styleOpen ? (
               <div className="style-menu" role="menu">
-                {STYLE_OPTIONS.map((option) => (
+                {STYLE_OPTIONS.map((option) => {
+                  const active = !activeStyle && option.level === headingLevel;
+                  return (
+                    <button
+                      key={option.label}
+                      className={`style-item level-${option.level} ${active ? "active" : ""}`}
+                      onClick={() => changeStyle(option.level)}
+                    >
+                      <span className="style-preview">{option.label}</span>
+                      <span className="style-detail">{option.detail}</span>
+                      {active ? <Icon name="check" size={16} /> : null}
+                    </button>
+                  );
+                })}
+                {customStyles.length ? (
+                  <>
+                    <div className="style-menu-section">自定义样式</div>
+                    <div className="style-menu-custom">
+                      {customStyles.map((style) => (
+                        <button
+                          key={style.id}
+                          className={`style-item custom-style-item ${activeStyle?.id === style.id ? "active" : ""}`}
+                          onClick={() => applyStyle(style)}
+                        >
+                          <span className="style-swatch" style={{ background: style.color }} />
+                          <span className="style-preview" style={{ fontFamily: style.fontFamily, fontWeight: style.bold ? 600 : 400, fontSize: `${Math.min(15, style.fontSize)}px` }}>
+                            {style.name}
+                          </span>
+                          <span className="style-detail">{styleDetail(style)}</span>
+                          {activeStyle?.id === style.id ? <Icon name="check" size={16} /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+                <div className="style-menu-foot">
+                  <span>{customStyles.length} 个自定义样式</span>
                   <button
-                    key={option.label}
-                    className={`style-item level-${option.level} ${option.level === headingLevel ? "active" : ""}`}
-                    onClick={() => changeStyle(option.level)}
+                    onClick={() => {
+                      setActiveStyleId(activeStyle?.id ?? customStyles[0]?.id ?? null);
+                      setStyleOpen(false);
+                      setStylePanelOpen(true);
+                    }}
                   >
-                    <span className="style-preview">{option.label}</span>
-                    <span className="style-detail">{option.detail}</span>
-                    {option.level === headingLevel ? <Icon name="check" size={16} /> : null}
+                    管理样式…
                   </button>
-                ))}
+                </div>
               </div>
             ) : null}
           </div>
@@ -932,6 +1043,19 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         </div>
       </main>
 
+      {stylePanelOpen ? (
+        <StylePanel
+          styles={customStyles}
+          selectedId={activeStyleId}
+          counts={styleCounts}
+          onClose={() => setStylePanelOpen(false)}
+          onSelect={setActiveStyleId}
+          onSave={saveStyle}
+          onUpdate={editStyle}
+          onApply={applyStyle}
+          onDelete={deleteStyle}
+        />
+      ) : null}
       {pageOpen ? (
         <PagePanel
           page={page}

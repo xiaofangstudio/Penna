@@ -1,0 +1,11 @@
+TABLE SELECT ["A","B","C","甲","乙","丙"]
+TABLE MERGED [{"colspan":2,"rowspan":1,"colwidth":null},{"colspan":1,"rowspan":1,"colwidth":null}]
+TABLE SPLIT [{"colspan":1,"rowspan":1,"colwidth":null},{"colspan":1,"rowspan":1,"colwidth":null},{"colspan":1,"rowspan":1,"colwidth":null}]
+COLUMN RESIZE [[247],null,null]
+IMAGE WIDTH {"width":303,"height":175,"textWidth":606}
+HTML EXPORT {"bytes":19374,"colspan":true,"handle":false}
+DOCX EXPORT {"ok":true,"bytes":10987,"notice":null}
+IMAGE INSERT {"width":520,"height":300,"textWidth":606}
+IMAGE 900 {"left":604,"right":826,"bottom":281.00001525878906,"width":222}
+ERRORS []
+M6 TABLE IMAGE E2E OK

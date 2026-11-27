@@ -146,10 +146,14 @@ await page.click(".style-trigger");
 await sleep(250);
 const style = await page.evaluate(() => ({
   items: document.querySelectorAll(".style-item").length,
+  builtin: document.querySelectorAll(".style-item:not(.custom-style-item)").length,
+  custom: [...document.querySelectorAll(".custom-style-item .style-preview")].map((item) => item.textContent),
   active: document.querySelector(".style-item.active .style-preview")?.textContent,
   label: document.querySelector(".style-trigger span")?.textContent,
 }));
-assert.equal(style.items, 9);
+assert.equal(style.items, 12);
+assert.equal(style.builtin, 9);
+assert.deepEqual(style.custom, ["摘要", "引文", "小标题"]);
 assert.equal(style.active, "标题 2");
 assert.equal(style.label, "标题 2");
 await page.screenshot({ path: path.join(out, "005-style-menu.png") });

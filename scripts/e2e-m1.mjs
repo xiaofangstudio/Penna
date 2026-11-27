@@ -183,7 +183,7 @@ const styleMenu = await page.evaluate(() => ({
   items: document.querySelectorAll(".style-item").length,
   labels: [...document.querySelectorAll(".style-item .style-preview")].map((node) => node.textContent),
 }));
-assert.equal(styleMenu.items, 9);
+assert.equal(styleMenu.items, 12);
 assert.ok(styleMenu.labels.includes("标题 4"));
 await page.click(".style-item.level-4");
 await sleep(300);
