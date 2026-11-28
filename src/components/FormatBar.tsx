@@ -3,6 +3,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/core";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icons";
+import { bakeImageTransform } from "../editor/imageTransform";
 
 type Popover = "color" | "highlight" | "table" | "link" | "image" | null;
 
@@ -63,6 +64,8 @@ export function FormatBar({
   const [linkValue, setLinkValue] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
   const [imageIndex, setImageIndex] = useState<number | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageError, setImageError] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -117,6 +120,9 @@ export function FormatBar({
   const imageAttrs = imageNode?.type.name === "image" ? imageNode.attrs : {};
   const imageWidth = Number(imageAttrs.width) || 0;
   const imageHeight = Number(imageAttrs.height) || 0;
+  const imageRotation = Number(imageAttrs.rotation) || 0;
+  const imageFlipH = !!imageAttrs.flipH;
+  const imageFlipV = !!imageAttrs.flipV;
   const textWidth = Math.max(1, editor.view.dom.clientWidth);
   const imagePercent = imageWidth ? Math.round((imageWidth / textWidth) * 100) : 0;
   const currentSize = (editor.getAttributes("textStyle").fontSize as string | undefined) ?? "";
@@ -169,6 +175,43 @@ export function FormatBar({
 
   const setImageAlign = (align: "left" | "center" | "right") => {
     updateImageAttrs({ align });
+  };
+
+  const applyImageTransform = async (rotation: number, flipH: boolean, flipV: boolean) => {
+    const hit = locateImage();
+    if (!hit || imageBusy) return;
+    setImageBusy(true);
+    setImageError("");
+    try {
+      const original = String(imageAttrs.originalSrc || hit.node.attrs.src || "");
+      if (!original) throw new Error("图片没有可处理的源数据");
+      const baked = await bakeImageTransform(original, rotation, flipH, flipV);
+      const baseWidth = imageWidth || Math.min(baked.naturalWidth, textWidth);
+      const baseHeight = imageHeight || Math.max(1, Math.round(baseWidth * baked.naturalHeight / baked.naturalWidth));
+      const quarter = rotation % 180 !== 0;
+      const width = Math.max(80, Math.round(quarter ? baseHeight : baseWidth));
+      const height = Math.max(1, Math.round(width * baked.height / baked.width));
+      editor.view.dispatch(
+        editor.state.tr.setNodeMarkup(hit.position, undefined, {
+          ...hit.node.attrs,
+          src: baked.src,
+          originalSrc: original,
+          rotation,
+          flipH,
+          flipV,
+          width,
+          height,
+        }),
+      );
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  const rotateImage = (delta: number) => {
+    void applyImageTransform(((imageRotation + delta) % 360 + 360) % 360, imageFlipH, imageFlipV);
   };
 
   const tableActions: { label: string; run: () => unknown; danger?: boolean; disabled?: boolean }[] = [
@@ -457,7 +500,41 @@ export function FormatBar({
                     </button>
                   ))}
                 </div>
-                <div className="image-hint">改宽度会保持原图比例；原始尺寸受版心宽度限制。</div>
+                <div className="fmt-pop-title image-align-title">旋转与翻转</div>
+                <div className="align-toggle image-transform" role="group" aria-label="图片旋转与翻转">
+                  <button onClick={() => rotateImage(-90)} disabled={imageBusy} title="逆时针旋转 90°">
+                    ↺
+                  </button>
+                  <button onClick={() => rotateImage(90)} disabled={imageBusy} title="顺时针旋转 90°">
+                    ↻
+                  </button>
+                  <button
+                    className={imageFlipH ? "active" : ""}
+                    onClick={() => void applyImageTransform(imageRotation, !imageFlipH, imageFlipV)}
+                    disabled={imageBusy}
+                    title="水平翻转"
+                  >
+                    ⇋
+                  </button>
+                  <button
+                    className={imageFlipV ? "active" : ""}
+                    onClick={() => void applyImageTransform(imageRotation, imageFlipH, !imageFlipV)}
+                    disabled={imageBusy}
+                    title="垂直翻转"
+                  >
+                    ⇵
+                  </button>
+                  <button
+                    onClick={() => void applyImageTransform(0, false, false)}
+                    disabled={imageBusy || (!imageRotation && !imageFlipH && !imageFlipV)}
+                    title="还原为原图方向"
+                  >
+                    还原
+                  </button>
+                </div>
+                {imageBusy ? <div className="image-hint">正在烘焙图片…</div> : null}
+                {imageError ? <div className="image-hint image-error">{imageError}</div> : null}
+                <div className="image-hint">旋转和翻转会写进像素，导出的 Word 与屏幕一致。</div>
               </div>
             ) : null}
           </div>

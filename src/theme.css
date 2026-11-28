@@ -2007,6 +2007,9 @@ button:focus-visible,
 .image-size.active { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .image-align-title { margin-top: 9px; }
 .image-hint { margin-top: 8px; color: var(--text-3); font-size: 10px; line-height: 1.45; }
+.image-hint.image-error { color: #c0392b; }
+.image-transform button { width: 36px; }
+.image-transform button:last-child { width: 48px; }
 
 .hidden-file { display: none; }
 

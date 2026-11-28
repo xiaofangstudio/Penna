@@ -1,0 +1,14 @@
+Penna 图片变换烟测
+PASS 图片已插入
+PASS 图片设置入口可用
+PASS 旋转面板出现
+PASS 旋转 90° 写入节点 — 宽高 200×333
+PASS 像素真的旋转了 — [240,400]
+PASS 水平翻转可叠加
+PASS 还原回原图方向
+PASS 还原使用原图数据
+PASS 导出 docx 成功 — 101863 B
+PASS docx 画布尺寸与旋转后一致 — 1905000×3171825
+PASS docx 内嵌旋转后的图片 — word/media/image1.png
+PASS docx 图片像素为 240×400 — 240×400
+PASS 控制台无错误

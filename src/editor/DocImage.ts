@@ -25,6 +25,27 @@ export const DocImage = Image.extend({
         },
         renderHTML: (attributes) => (attributes.height ? { height: attributes.height } : {}),
       },
+      rotation: {
+        default: 0,
+        parseHTML: (element) => Number(element.getAttribute("data-rotation") || 0),
+        renderHTML: (attributes) => ({ "data-rotation": attributes.rotation || 0 }),
+      },
+      flipH: {
+        default: false,
+        parseHTML: (element) => element.getAttribute("data-flip-h") === "1",
+        renderHTML: (attributes) => ({ "data-flip-h": attributes.flipH ? "1" : "0" }),
+      },
+      flipV: {
+        default: false,
+        parseHTML: (element) => element.getAttribute("data-flip-v") === "1",
+        renderHTML: (attributes) => ({ "data-flip-v": attributes.flipV ? "1" : "0" }),
+      },
+      originalSrc: {
+        default: null,
+        parseHTML: (element) => element.getAttribute("data-original-src"),
+        renderHTML: (attributes) =>
+          attributes.originalSrc ? { "data-original-src": attributes.originalSrc } : {},
+      },
     };
   },
 });
