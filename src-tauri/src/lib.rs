@@ -241,6 +241,16 @@ fn inline_plain_text(value: &Value) -> String {
     if value.get("type").and_then(Value::as_str) == Some("hardBreak") {
         return "\n".into();
     }
+    if value.get("type").and_then(Value::as_str) == Some("footnoteRef") {
+        let number = value.get("attrs").and_then(|attrs| attrs.get("number")).and_then(Value::as_u64).unwrap_or(1);
+        return format!("[{number}]");
+    }
+    if value.get("type").and_then(Value::as_str) == Some("crossRef") {
+        let attrs = value.get("attrs").unwrap_or(&Value::Null);
+        let kind = attrs.get("kind").and_then(Value::as_str).unwrap_or("图");
+        let number = attrs.get("number").and_then(Value::as_u64).unwrap_or(1);
+        return format!("{kind} {number}");
+    }
     if let Some(alt) = value.get("attrs").and_then(|attrs| attrs.get("alt")).and_then(Value::as_str) {
         return alt.to_string();
     }
@@ -253,8 +263,21 @@ fn inline_plain_text(value: &Value) -> String {
 
 fn block_plain_lines(value: &Value, lines: &mut Vec<String>) {
     match value.get("type").and_then(Value::as_str) {
-        Some("paragraph") | Some("heading") | Some("codeBlock") => {
+        Some("paragraph") | Some("heading") | Some("codeBlock") | Some("captionLine") => {
             lines.push(inline_plain_text(value));
+            return;
+        }
+        Some("footnoteList") => {
+            let notes = value
+                .get("attrs")
+                .and_then(|attrs| attrs.get("notes"))
+                .and_then(Value::as_array)
+                .map(|items| items.as_slice())
+                .unwrap_or(&[]);
+            for (index, note) in notes.iter().enumerate() {
+                let text = note.get("text").and_then(Value::as_str).unwrap_or("");
+                lines.push(format!("[{}] {text}", index + 1));
+            }
             return;
         }
         Some("table") => {

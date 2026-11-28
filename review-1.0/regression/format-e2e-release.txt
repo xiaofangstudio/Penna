@@ -1,0 +1,6 @@
+WELCOME FORMAT OK · 打开文档 / docx / txt / 无横向溢出
+TXT SAVE OK · 40 B · 两段之间保留空行
+TXT OPEN OK · M8-纯文本 · 1 页 · 文本逐字一致
+DOCX STRUCTURE OK · 3923 B · Word 正文 + Penna 原生部件
+DOCX REOPEN OK · M8-标准文档 · 文本逐字一致
+FORMAT E2E OK · 控制台 0 错误

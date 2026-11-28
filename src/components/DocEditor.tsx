@@ -24,6 +24,7 @@ import { DocImage } from "../editor/DocImage";
 import { DocToc, type TocItem } from "../editor/DocToc";
 import { DocComment } from "../editor/DocComment";
 import { DocStyled, applyBlockStyle, collectDocumentStyles, currentBlockStyle, removeStyledBlocks, updateStyledBlocks } from "../editor/DocStyle";
+import { CaptionLine, CrossRef, FootnoteList, FootnoteRef, addCaption, addFootnote, deleteFootnote, insertCrossRef, listCaptions, listFootnotes, renumberReferences, updateFootnote, type Caption, type Footnote } from "../editor/DocReference";
 import { loadStyleBook, mergeStyleBook, saveStyleBook, styleDetail, type BlockStyle } from "../lib/styles";
 import { SearchHighlight, findMatches } from "../editor/search";
 import { buildPageHtml } from "../editor/pageHtml";
@@ -34,6 +35,7 @@ import { PagePanel } from "./PagePanel";
 import { CommentsPanel } from "./CommentsPanel";
 import { FindReplacePanel } from "./FindReplacePanel";
 import { StylePanel } from "./StylePanel";
+import { ReferencePanel } from "./ReferencePanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -53,6 +55,14 @@ export type EditorHandle = {
   searchHits: (query: string, options: { ignoreWidth: boolean; wholeWord: boolean }) => { from: number; to: number }[];
   selectionText: () => string;
   getPageHtml: () => string;
+  addFootnote: (text: string) => boolean;
+  footnotes: () => Footnote[];
+  updateFootnote: (id: string, text: string) => boolean;
+  deleteFootnote: (id: string) => boolean;
+  addCaption: (kind: "图" | "表", text: string) => boolean;
+  captions: () => Caption[];
+  insertCrossRef: (id: string) => boolean;
+  renumberReferences: () => void;
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -66,7 +76,9 @@ type Props = {
   saveState: SaveState;
   savedAt: number | null;
   focusEnd?: boolean;
+  dark: boolean;
   onChange: () => void;
+  onToggleTheme: () => void;
   onCommentsChange: (next: CommentThread[]) => void;
   onPageChange: (page: PageSettings) => void;
   onSave: () => void;
@@ -118,8 +130,7 @@ async function imageToDataUrl(file: File) {
 }
 
 export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(props, ref) {
-  const { document: initialDocument, page, title, dirty, saveState, savedAt, focusEnd } = props;
-  const metrics = useMemo<PageMetrics>(() => pageMetrics(page), [page]);
+  const { document: initialDocument, page, title, dirty, saveState, savedAt, focusEnd } = props;  const metrics = useMemo<PageMetrics>(() => pageMetrics(page), [page]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef(0);
   const [pages, setPages] = useState(1);
@@ -134,6 +145,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [docxOpen, setDocxOpen] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [referenceOpen, setReferenceOpen] = useState(false);
   const [activeComment, setActiveComment] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
@@ -170,6 +182,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       DocImage.configure({ allowBase64: true, HTMLAttributes: { class: "doc-image" } }),
       DocToc,
       DocComment,
+      FootnoteRef,
+      FootnoteList,
+      CaptionLine,
+      CrossRef,
       SearchHighlight,
       Placeholder.configure({ placeholder: "从这里开始写……" }),
       PageGaps,
@@ -402,6 +418,18 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     return empty ? "" : editor.state.doc.textBetween(from, to, " ").trim();
   };
 
+  const withReferenceChange = (run: () => boolean) => {
+    const result = run();
+    if (result) {
+      props.onChange();
+      setTick((value) => value + 1);
+      requestAnimationFrame(() => {
+        if (editor) setPages(paginate(editor, metrics).pages);
+      });
+    }
+    return result;
+  };
+
   useImperativeHandle(ref, () => ({
     getJSON: () => (editor ? editor.getJSON() : initialDocument),
     getText: () => (editor ? editor.getText() : ""),
@@ -478,6 +506,19 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         blockPages: result.blockPages,
         title: props.title,
       });
+    },
+    addFootnote: (text: string) => withReferenceChange(() => (editor ? addFootnote(editor, text) : false)),
+    footnotes: () => (editor ? listFootnotes(editor) : []),
+    updateFootnote: (id: string, text: string) => withReferenceChange(() => (editor ? updateFootnote(editor, id, text) : false)),
+    deleteFootnote: (id: string) => withReferenceChange(() => (editor ? deleteFootnote(editor, id) : false)),
+    addCaption: (kind: "图" | "表", text: string) => withReferenceChange(() => (editor ? addCaption(editor, kind, text) : false)),
+    captions: () => (editor ? listCaptions(editor) : []),
+    insertCrossRef: (id: string) => withReferenceChange(() => (editor ? insertCrossRef(editor, id) : false)),
+    renumberReferences: () => {
+      if (!editor) return;
+      renumberReferences(editor);
+      props.onChange();
+      setTick((value) => value + 1);
     },
   }));
 
@@ -591,6 +632,15 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [findOpen]);
+
+  useEffect(() => {
+    if (!referenceOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setReferenceOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [referenceOpen]);
 
   useEffect(() => {
     if (!stylePanelOpen) return;
@@ -729,6 +779,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   void tick;
   const selectedText = selectionText();
   const openComments = props.comments.filter((item) => !item.resolved).length;
+  const footnoteItems = editor ? listFootnotes(editor) : [];
+  const captionItems = editor ? listCaptions(editor) : [];
 
   const footerAlign = page.pageNumberAlign === "left" ? "flex-start" : page.pageNumberAlign === "right" ? "flex-end" : "center";
   const headerTop = Math.max(14, metrics.marginY - 28);
@@ -737,7 +789,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const verticalTicks = Array.from({ length: Math.floor(page.heightMm / 10) + 1 }, (_, index) => index * 10);
 
   return (
-    <div className="doc-shell" data-phase="editor">
+    <div className={`doc-shell${referenceOpen ? " reference-open" : ""}`} data-phase="editor">
       <header className="doc-bar">
         <div className="doc-left">
           <button className="icon-btn back" onClick={props.onBack} title="返回欢迎页">
@@ -870,15 +922,37 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
               setPageOpen(false);
               setDocxOpen(false);
               setFindOpen(false);
+              setReferenceOpen(false);
             }}
             title="批注"
           >
             <Icon name="comment" />
             {openComments > 0 ? <span className="comment-count">{openComments}</span> : null}
           </button>
+          <button
+            className={`icon-btn${referenceOpen ? " active" : ""}`}
+            onClick={() => {
+              setReferenceOpen((open) => !open);
+              setCommentOpen(false);
+              setPageOpen(false);
+              setDocxOpen(false);
+              setFindOpen(false);
+            }}
+            title="脚注与题注"
+          >
+            <Icon name="footnote" />
+            {footnoteItems.length > 0 ? <span className="comment-count">{footnoteItems.length}</span> : null}
+          </button>
         </div>
 
         <div className="doc-right">
+          <button
+            className="icon-btn theme-toggle"
+            onClick={props.onToggleTheme}
+            title={props.dark ? "切换到浅色" : "切换到深色"}
+          >
+            <Icon name={props.dark ? "sun" : "moon"} />
+          </button>
           <span className="word-chip">{words} 字</span>
           <div className="docx-switch">
             <button
@@ -1092,6 +1166,25 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             props.onCommentsChange(props.comments.filter((item) => item.id !== id));
             setActiveComment((current) => (current === id ? null : current));
           }}
+        />
+      ) : null}
+      {referenceOpen ? (
+        <ReferencePanel
+          footnotes={footnoteItems}
+          captions={captionItems}
+          selectedText={selectedText}
+          onClose={() => setReferenceOpen(false)}
+          onAddFootnote={(text) => (editor ? withReferenceChange(() => addFootnote(editor, text)) : false)}
+          onUpdateFootnote={(id, text) => (editor ? withReferenceChange(() => updateFootnote(editor, id, text)) : false)}
+          onDeleteFootnote={(id) => (editor ? withReferenceChange(() => deleteFootnote(editor, id)) : false)}
+          onAddCaption={(kind, text) => (editor ? withReferenceChange(() => addCaption(editor, kind, text)) : false)}
+          onRenumber={() => {
+            if (!editor) return;
+            renumberReferences(editor);
+            props.onChange();
+            setTick((value) => value + 1);
+          }}
+          onInsertCrossRef={(id) => (editor ? withReferenceChange(() => insertCrossRef(editor, id)) : false)}
         />
       ) : null}
       {findOpen ? <FindReplacePanel editor={editor} onClose={() => setFindOpen(false)} /> : null}

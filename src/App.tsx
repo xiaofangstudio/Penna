@@ -34,9 +34,10 @@ export function App() {
   const [focusEnd, setFocusEnd] = useState(false);
   const [docKey, setDocKey] = useState(0);
   const [comments, setComments] = useState<CommentThread[]>([]);
-  const [leaveIntent, setLeaveIntent] = useState<LeaveIntent>(null);
-  const [docxNotice, setDocxNotice] = useState<DocxNotice | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [docxNotice, setDocxNotice] = useState<DocxNotice | null>(null);
+  const [leaveIntent, setLeaveIntent] = useState<LeaveIntent>(null);
+  const [dark, setDark] = useState(() => localStorage.getItem("penna:theme") === "dark");
   const editorRef = useRef<EditorHandle>(null);
   const documentRef = useRef(document);
   const commentsRef = useRef<CommentThread[]>([]);
@@ -48,6 +49,11 @@ export function App() {
     const timer = window.setTimeout(() => setPhase((current) => (current === "splash" ? "welcome" : current)), 820);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    globalThis.document.documentElement.dataset.theme = dark ? "dark" : "light";
+    localStorage.setItem("penna:theme", dark ? "dark" : "light");
+  }, [dark]);
 
   useEffect(() => {
     documentRef.current = document;
@@ -441,8 +447,18 @@ export function App() {
         insertToc: () => editorRef.current?.insertToc(),
         refreshToc: () => editorRef.current?.refreshToc(),
         tocInfo: () => editorRef.current?.tocInfo(),
+        addFootnote: (text: string) => editorRef.current?.addFootnote(text) ?? false,
+        footnotes: () => editorRef.current?.footnotes() ?? [],
+        updateFootnote: (id: string, text: string) => editorRef.current?.updateFootnote(id, text) ?? false,
+        deleteFootnote: (id: string) => editorRef.current?.deleteFootnote(id) ?? false,
+        addCaption: (kind: "图" | "表", text: string) => editorRef.current?.addCaption(kind, text) ?? false,
+        captions: () => editorRef.current?.captions() ?? [],
+        insertCrossRef: (id: string) => editorRef.current?.insertCrossRef(id) ?? false,
+        renumberReferences: () => editorRef.current?.renumberReferences(),
       },
       page: () => ({ ...documentRef.current.page }),
+      toggleTheme: () => setDark((value) => !value),
+      isDark: () => dark,
       state: () => ({
         phase,
         title: documentRef.current.title,
@@ -479,7 +495,9 @@ export function App() {
           saveState={saveState}
           savedAt={savedAt}
           focusEnd={focusEnd}
+          dark={dark}
           onChange={handleChange}
+          onToggleTheme={() => setDark((value) => !value)}
           onCommentsChange={handleCommentsChange}
           onPageChange={handlePageChange}
           onSave={() => void persist()}

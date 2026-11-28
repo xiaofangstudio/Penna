@@ -61,6 +61,15 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose .doc-toc-page { color: #7a8394; }
 .penna-prose .doc-toc-row.level-2 { padding-left: 8pt; }
 .penna-prose .doc-toc-row.level-3, .penna-prose .doc-toc-row.level-4, .penna-prose .doc-toc-row.level-5, .penna-prose .doc-toc-row.level-6 { padding-left: 16pt; }
+.penna-prose .doc-footnote-ref { vertical-align: super; font-size: .64em; font-weight: 700; color: #2f6fdd; line-height: 0; }
+.penna-prose .doc-footnote-list { margin-top: 18pt; padding-top: 6pt; border-top: .5pt solid #d5dbe9; color: #5c6578; font-size: 9pt; line-height: 1.65; }
+.penna-prose .doc-footnote-title { margin-bottom: 3pt; color: #222733; font-size: 9.5pt; font-weight: 700; letter-spacing: .08em; }
+.penna-prose .doc-footnote-item { display: flex; gap: 5pt; margin: 0 0 2pt; }
+.penna-prose .doc-footnote-num { flex: 0 0 auto; color: #2f6fdd; font-weight: 700; }
+.penna-prose .doc-footnote-text { flex: 1; }
+.penna-prose .doc-caption { display: flex; gap: 6pt; justify-content: center; margin: 4pt 0 10pt; color: #5c6578; font-size: 9.5pt; text-align: center; text-indent: 0; }
+.penna-prose .doc-caption-prefix { font-weight: 700; color: #222733; }
+.penna-prose .doc-cross-ref { color: #2f6fdd; }
 @page { size: var(--page-size); margin: 0; }
 @media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
 @media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }

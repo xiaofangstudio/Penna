@@ -451,7 +451,7 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 
 ## 十 已知边界
 
-- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐；查找替换在 0.6.0 补齐；表格合并 / 拆分与图片宽度在 0.7.0 补齐；自定义段落样式集在 0.8.0 补齐。
+- M0 未含标题 4–6、引用、代码块、字色、高亮、上下标、表格、图片；这些已在 0.2.0 补齐。页边距、页眉页脚与目录在 0.3.0 补齐；docx 导入导出与降级告知在 0.4.0 补齐；批注、PDF / HTML / Markdown 导出与系统打印在 0.5.0 补齐；查找替换在 0.6.0 补齐；表格合并 / 拆分与图片宽度在 0.7.0 补齐；自定义段落样式集在 0.8.0 补齐；脚注、题注 / 交叉引用与深色模式在 1.0.0 补齐。
 - 查找替换只做纯文本，不支持正则 / 通配符 / 段落格式 / 批注 / 页眉页脚 / 目录 / 图片内文字；不跨段或跨单元格；无“区分大小写”开关。
 - 替换文字继承插入位置样式，不保留被替换文字原有的粗体、颜色等字符样式。
 - 批注锚在正文文字上，删除或大段替换被批注文字会留下无锚线程；不做自动重锚，也不对接 Word 批注模型。
@@ -468,8 +468,46 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 - 原生打开 / 保存对话框已接 `dialog:default` 权限，自动化未点选对话框，走绝对路径接缝。
 - 自动保存目前用定时器，不做崩溃恢复快照；快照轮转属 M4。
 - 虚拟桌面截图脚本会在截图后强制结束所有 `penna` 进程，勿在有未保存编辑时运行。
+- 1.0 的脚注是文末注释，不是 Word 脚注域；题注 / 交叉引用导出普通 docx 后为静态文本。
+- 深色模式只覆盖 UI 与纸面，HTML / PDF 导出固定浅色纸面。
+- 同一 WebView2 用户目录不能同时跑 dev 与安装版做 CDP 验收；安装版烟测前先关闭 dev 实例，再单独启动安装版。
 
-*小方工作室 · Penna · 构建与验收 · 0.9.0 · 2026-11-27*
+## 十一 1.0 引用与深色构建验收（1.0.0）
+
+### 11.1 版本与构建
+
+- 版本同步：`package.json`、`package-lock.json`（根与 packages[""]）、`src-tauri/Cargo.toml`、`Cargo.lock` 的 `name = "penna"`、`tauri.conf.json` 全部从 `0.9.0` 改为 `1.0.0`；MCP `serverInfo.version` 随 `CARGO_PKG_VERSION` 自动变为 1.0.0。
+- `npm run build`：183 modules，CSS 60.17 kB / JS 633.17 kB；`tsc` 0 错误。
+- `npm run tauri build`：release 1m 33s，产出 `penna.exe` 4,250,624 B 与 `Penna_1.0.0_x64-setup.exe` 1,549,131 B。
+
+### 11.2 开发中修复
+
+1. **`document` 变量遮蔽**：`App` 里的文档状态叫 `document`，主题 effect 写 `document.documentElement` 被 TS 当成 `DocumentPackage`，报 `Property 'documentElement' does not exist`；改 `globalThis.document.documentElement`。
+2. **题注插入顺序反了**：同一光标位置连续插两条题注，后插的会排到前一条前面；`addCaption` 在定位后循环跳过已有 `captionLine`，保证依次追加。
+3. **题注编号按最终总数比较**：先算总数再逐条比较，前面的题注会停在 1；改为先收集每条应有序号，再逐节点写回。
+4. **引用面板遮住纸面**：1280 宽时 340px 面板压住纸面右侧；`.doc-shell.reference-open .paper-scroll` 在 ≥1120px 时加 356px 右留白，纸面整体左移。
+5. **深色欢迎页按钮发白**：`btn-primary` 用 `var(--ink)` 做底，深色下 `--ink` 变浅，按钮成灰白；深色单独给蓝底白字，次级按钮改半透明深底。
+6. **docx 只告知脚注**：题注 / 交叉引用会静默变静态文本；在 `render_block / render_inline` 增加降级项，现在导出提示 4 项（脚注 1、题注 2、交叉引用 1）。
+7. **MCP 烟测版本写死**：`mcp-smoke.mjs` 断言 `0.9.0`，1.0 初始化直接失败；改为 `1.0.0`。
+8. **安装版 CDP 端口串台**：dev 与安装版共用 `com.fangstudio.penna\EBWebView`，同时启动时安装版复用 dev 的 WebView2 进程与 9460 端口；烟测改为先停 dev，再单独启动安装版并监听 9470。
+
+### 11.3 验收命令与结果
+
+- `node scripts/e2e-1.0.mjs`：PASS 30 项（脚注 / 题注 / 交叉引用 / 深色 / 持久化 / 保存重开 / docx / HTML / PDF / 900 宽 / 深色欢迎页 / 0 错误）。
+- 回归：`e2e-m0.mjs`、`e2e-m1.mjs`、`format-e2e.mjs`、`m2`…`m7-style-e2e.mjs` 全 PASS；M0 日志 `ALL PENNA M0 CHECKS PASSED`。
+- `cargo test --release`：12 passed。
+- MCP：`PENNA_SAMPLE=review-1.0\regression\M1-E2E.docx`、`PENNA_REVIEW_DIR=review-1.0\regression`，7 工具全过。
+- 安装：`Penna_1.0.0_x64-setup.exe /S /D=...\review-1.0\install-smoke` 退出码 0；安装版 1.0 E2E / 格式 E2E / MCP 全过；`uninstall.exe /S` 退出码 0，目录删除，HKCU 无残留。
+
+### 11.4 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,250,624 B | `1AD0CA4D7E379C4AF1E5BED690AEFEEA5FD1DD09954A17ED350EB59C4AB3FABD` |
+| `Penna_1.0.0_x64-setup.exe` | 1,549,131 B | `B3ADCD3174FFC9BAF6BA389A8199D08B1C06A7CA2F07C34D10DAE0408410E15F` |
+| `Penna-1.0.0-portable-win64.zip` | 1,862,782 B | `248B93C2711AE2A87DAA48E0FF0324C3D7F18BCA6CD0C0521C9B138B2F117337` |
+
+*小方工作室 · Penna · 构建与验收 · 1.0.0 · 2026-11-28*
 
 
 

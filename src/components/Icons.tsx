@@ -33,7 +33,11 @@ type IconName =
   | "toc"
   | "comment"
   | "printer"
-  | "search";
+  | "search"
+  | "sun"
+  | "moon"
+  | "footnote"
+  | "caption";
 
 const paths: Record<IconName, ReactNode> = {
   plus: (
@@ -226,6 +230,31 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <circle cx="10.5" cy="10.5" r="5.5" />
       <path d="M15 15l5 5" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4.2" />
+      <path d="M12 3v2.2M12 18.8v2.2M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" />
+    </>
+  ),
+  moon: (
+    <>
+      <path d="M19.5 15.3a7.8 7.8 0 0 1-10.8-10 8.2 8.2 0 1 0 10.8 10z" />
+    </>
+  ),
+  footnote: (
+    <>
+      <path d="M7 5.5h10M8.5 10h7M10 14.5h4" />
+      <path d="M5 19.5h14" />
+      <path d="M16.5 4.5l2 2" />
+    </>
+  ),
+  caption: (
+    <>
+      <rect x="4" y="5" width="16" height="11" rx="1.5" />
+      <path d="M4 20h16" />
+      <path d="M7.5 8l2.5 3 2.2-2.4 3.8 4.4" />
     </>
   ),
 };

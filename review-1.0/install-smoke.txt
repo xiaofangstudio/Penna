@@ -1,0 +1,56 @@
+Penna 1.0.0 安装 / 卸载烟测
+日期：2026-11-28
+安装包：Penna_1.0.0_x64-setup.exe（1,549,131 B，SHA-256 B3ADCD3174FFC9BAF6BA389A8199D08B1C06A7CA2F07C34D10DAE0408410E15F）
+
+静默安装
+- 命令：Penna_1.0.0_x64-setup.exe /S /D=D:\20533\deskbox\fangwork\Papyra\Penna\review-1.0\install-smoke
+- 退出码：0
+- 安装内容：penna.exe 4,250,624 B、uninstall.exe 79,409 B、LICENSE 1,090 B
+- FileVersion / ProductVersion：1.0.0 / 1.0.0
+- ProductName：Penna
+- 安装版 exe SHA-256：5847611A38CF0E3FF60EED555D8499AB03256A975095B41432AF052A991A8A88（NSIS 写入 bundle 信息后与发布件不同）
+
+安装版启动与 1.0 引用 E2E
+- 从安装目录启动 penna.exe，CDP 9470 正常监听；独立启动前先关闭 dev 实例，避免共用 WebView2 用户目录。
+- 1.0 E2E 全过：脚注 1、题注 2（图 / 表独立编号）、交叉引用“图 1”、深色切换与 `penna:theme` 持久化、900 宽、保存重开、深色欢迎页、控制台 0 错误。
+- 导出：原生 `.docx` 5,146 B；普通 `.docx` 3,916 B 并显式列出 4 项降级；HTML 7,425 B 含脚注 / 题注 / 交叉引用样式；PDF 113,131 B。
+- 记录：`review-1.0/installed-1.0.txt`，截图在 `review-1.0/installed/`。
+
+安装版格式 E2E
+- WELCOME FORMAT OK · 打开文档 / docx / txt / 无横向溢出
+- TXT SAVE OK · 40 B · 两段之间保留空行
+- TXT OPEN OK · M8-纯文本 · 1 页 · 文本逐字一致
+- DOCX STRUCTURE OK · 3923 B · Word 正文 + Penna 原生部件
+- DOCX REOPEN OK · M8-标准文档 · 文本逐字一致
+- FORMAT E2E OK · 控制台 0 错误
+- 记录：`review-1.0/installed-format.txt`
+
+安装版 MCP
+- INIT OK · Penna 文字处理 · 1.0.0
+- TOOLS OK · penna_comments_list / penna_docx_export / penna_docx_import / penna_info / penna_read_text / penna_validate_package / penna_word_count
+- penna_info OK · M1-E2E · 1204 字 / 1420 字符 / 45 段
+- penna_read_text OK · 1549 字符 · 完整读取
+- penna_read_text LIMIT OK · 200 字符截断 · truncated=true
+- penna_word_count OK · 1204 字 / 1420 字符
+- penna_validate_package OK · M1-E2E · issues=0
+- penna_comments_list OK · 2 条 · 待处理 1 · 回复 1
+- penna_docx_import OK · M3-M1-export · 1555 字符 · warnings=0
+- penna_docx_export OK · 11814 B · warnings=4
+- BAD PATH OK · 相对路径被拒绝
+- UNKNOWN TOOL OK · isError=true
+- PENNA MCP CHECKS PASSED
+- 记录：`review-1.0/installed-mcp.txt`
+
+便携版
+- ZIP：Penna-1.0.0-portable-win64.zip（1,862,782 B，SHA-256 248B93C2711AE2A87DAA48E0FF0324C3D7F18BCA6CD0C0521C9B138B2F117337）
+- 解压内容：Penna.exe 4,250,624 B、LICENSE 1,090 B、release-1.0.0.sha256 170 B、release-notes-1.0.0.md 2,295 B
+- 解压后 Penna.exe SHA-256 与发布件一致：1AD0CA4D7E379C4AF1E5BED690AEFEEA5FD1DD09954A17ED350EB59C4AB3FABD
+
+卸载
+- 命令：uninstall.exe /S
+- 退出码：0
+- 安装目录已删除
+- HKCU Uninstall 中 Penna 残留项：0
+
+签名
+- penna.exe 与安装包均未签名。

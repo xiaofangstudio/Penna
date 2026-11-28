@@ -880,6 +880,35 @@ fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) 
             format!("<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/></w:rPr></w:r>{runs}</w:p>")
         }
         "horizontalRule" => "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"999999\"/></w:pBdr></w:pPr></w:p>".into(),
+        "captionLine" => {
+            ctx.warn("题注", "题注导出为静态“图 N / 表 N”文本，重开 docx 后不再自动编号");
+            let attrs = node.get("attrs").unwrap_or(&Value::Null);
+            let kind = attrs.get("kind").and_then(Value::as_str).unwrap_or("图");
+            let number = attrs.get("number").and_then(Value::as_u64).unwrap_or(1);
+            let text = crate::extract_text(node);
+            format!(
+                "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"120\" w:after=\"160\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">{} {}　</w:t></w:r><w:r><w:rPr><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                esc(kind), number, esc(&text)
+            )
+        }
+        "footnoteList" => {
+            ctx.warn("脚注", "脚注导出为文末注释，未写入 Word 脚注域");
+            let notes = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("notes"))
+                .and_then(Value::as_array)
+                .map(|items| items.as_slice())
+                .unwrap_or(&[]);
+            let mut out = String::from("<w:p><w:pPr><w:spacing w:before=\"240\" w:after=\"80\"/><w:pBdr><w:top w:val=\"single\" w:sz=\"4\" w:space=\"4\" w:color=\"BBBBBB\"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"19\"/></w:rPr><w:t>脚注</w:t></w:r></w:p>");
+            for (index, note) in notes.iter().enumerate() {
+                let text = note.get("text").and_then(Value::as_str).unwrap_or("");
+                out.push_str(&format!(
+                    "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/><w:sz w:val=\"17\"/></w:rPr><w:t xml:space=\"preserve\">[{}] </w:t></w:r><w:r><w:rPr><w:sz w:val=\"17\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                    index + 1, esc(text)
+                ));
+            }
+            out
+        }
         "toc" => {
             ctx.warn("目录", "目录导出为占位段，需在 Word 中重新插入目录域");
             "<w:p><w:r><w:t>（目录：导出后请在 Word 中更新目录）</w:t></w:r></w:p>".into()
@@ -932,6 +961,20 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
             runs.push_str("<w:r><w:br/></w:r>");
         } else if kind == "image" {
             runs.push_str(&render_image(node, ctx));
+        } else if kind == "footnoteRef" {
+            let number = node.get("attrs").and_then(|attrs| attrs.get("number")).and_then(Value::as_u64).unwrap_or(1);
+            runs.push_str(&format!(
+                "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>[{number}]</w:t></w:r>"
+            ));
+        } else if kind == "crossRef" {
+            ctx.warn("交叉引用", "交叉引用导出为静态文本，Word 中不会跟随题注更新");
+            let attrs = node.get("attrs").unwrap_or(&Value::Null);
+            let target_kind = attrs.get("kind").and_then(Value::as_str).unwrap_or("图");
+            let number = attrs.get("number").and_then(Value::as_u64).unwrap_or(1);
+            runs.push_str(&format!(
+                "<w:r><w:t xml:space=\"preserve\">{} {}</w:t></w:r>",
+                esc(target_kind), number
+            ));
         }
     }
     runs

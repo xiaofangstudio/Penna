@@ -1,0 +1,37 @@
+PASS 初始无脚注
+PASS 初始无题注
+PASS 默认浅色
+PASS 插入脚注
+PASS 脚注数量 1 — [{"id":"fn-mwzoremd-i9p2","text":"这是 1.0 的第一条脚注，说明引用编号规则。"}]
+PASS 脚注文本
+PASS 脚注 DOM
+PASS 脚注列表 DOM
+PASS 插入图题注
+PASS 插入表题注
+PASS 题注数量 2 — [{"id":"fig-mwzorf11-xav4","kind":"图","number":1,"text":"1.0 架构示意"},{"id":"tbl-mwzorfaz-mtkz","kind":"表","number":1,"text":"字段说明"}]
+PASS 题注初始编号 — [{"id":"fig-mwzorf11-xav4","kind":"图","number":1,"text":"1.0 架构示意"},{"id":"tbl-mwzorfaz-mtkz","kind":"表","number":1,"text":"字段说明"}]
+PASS 图/表分序列 — [{"id":"fig-mwzorf11-xav4","kind":"图","number":1,"text":"1.0 架构示意"},{"id":"tbl-mwzorfaz-mtkz","kind":"表","number":1,"text":"字段说明"}]
+PASS 重排后编号 — [{"id":"fig-mwzorf11-xav4","kind":"图","number":1,"text":"1.0 架构示意"},{"id":"tbl-mwzorfaz-mtkz","kind":"表","number":1,"text":"字段说明"}]
+PASS 题注 DOM 前缀
+PASS 插入交叉引用
+PASS 交叉引用 DOM
+PASS 切换深色
+PASS 深色 dataset
+PASS 深色持久化
+PASS 深色纸张
+PASS 打开引用面板
+PASS 切回浅色
+PASS 保存存在 — 5146 B
+PASS docx 导出文件 — 3916 B
+PASS docx 脚注告警 — {"title":"docx 已导出 · 4 项已降级","intro":"以下内容超出 Penna 的 docx 导出保真范围，已按说明处理；其余样式、表格、图片、页眉页脚已写入。","items":[{"kind":"交叉引用","count":1,"detail":"交叉引用导出为静态文本，Word 中不会跟随题注更新"},{"kind":"题注","count":2,"detail":"题注导出为静态“图 N / 表 N”文本，重开 docx 后不再自动编号"},{"kind":"脚注","count":1,"detail":"脚注导出为文末注释，未写入 Word 脚注域"}]}
+PASS HTML 导出文件 — 7425 B
+PASS HTML 脚注样式
+PASS HTML 题注样式
+PASS HTML 交叉引用
+PASS PDF 导出文件 — 113131 B
+PASS 重开标题
+PASS 重开脚注
+PASS 重开题注
+PASS 重开交叉引用 DOM
+PASS 深色欢迎页
+PASS 无页面错误

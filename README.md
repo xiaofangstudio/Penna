@@ -1,6 +1,6 @@
 # Penna · 小方工作室文字处理
 
-> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-27 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` 已交付**
+> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-28 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` + 引用体系与深色 `1.0.0` 已交付**
 > 对标 Microsoft Word / LibreOffice Writer ｜ 全中文 ｜ 本地优先 ｜ 零账号 ｜ 零 AI ｜ MIT
 > **Papyra 办公套件四件套之三**
 > 套件分色：**Penna 靛蓝** · Soroban 翠绿 · Lanterna 橙红 · Voluma 绛红
@@ -31,8 +31,8 @@
 ### 二期
 - 修订模式（track changes，OOXML 修订模型——工作量相当于一个独立功能，单独立项做）
 - ✅ 样式集管理（0.8.0 已完成；自定义段落样式、全篇联动、随文档保存）
-- 脚注尾注、题注编号联动、交叉引用
-- 深色模式（UI 层）
+- 脚注尾注、题注编号联动、交叉引用（✅ 1.0.0 已完成脚注、图 / 表题注与交叉引用；尾注仍属后续）
+- 深色模式（UI 层，✅ 1.0.0 已完成）
 - 邮件合并（配 Soroban 数据源——家族联动卖点）
 - docx 保真升级（文本框、SmartArt 只读）
 
@@ -762,7 +762,57 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 
 便携版含 `Penna.exe`、`LICENSE`、`release-0.9.0.sha256`、`release-notes-0.9.0.md`。NSIS 静默安装退出码 0；安装后 `penna.exe` 4,241,920 B、`uninstall.exe` 79,409 B、`LICENSE` 1,090 B；安装版格式 E2E 重跑通过，控制台 0 错误；安装版 MCP 7 工具全过，`serverInfo.version=0.9.0`；卸载退出码 0，目录删除，HKCU 无残留。记录在 `review-0.9.0/mcp-install-smoke.txt`。
 
-*小方工作室 · Penna · 0.9.0 原生 docx 与 txt ｜ Papyra 办公套件 ｜ 2026-11-27*
+## 二十一 1.0：脚注、题注 / 交叉引用与深色模式（1.0.0）
+
+### 21.1 本期能力
+
+- **脚注**：正文任意段落尾部插入上标引用，文档末尾自动生成脚注区；侧栏可新增、编辑、删除，删除引用后编号自动重排。
+- **题注**：图、表两套独立编号；插入在当前段落之后，若后面已有题注则顺延，不覆盖已有内容。
+- **交叉引用**：引用面板列出全部题注，一键把“图 N / 表 N”插入光标处；重排编号后所有交叉引用随目标更新。
+- **引用面板**：右侧 340px 停靠，页签切换脚注 / 题注，显示编号、正文前 80 字与目标 ID；宽度 ≥1120px 时 `.paper-scroll` 自动右侧留白 356px，纸面不被面板遮挡。
+- **深色模式**：顶栏日 / 月按钮切换；`document.documentElement.dataset.theme`、`penna:theme` 持久化；欢迎页、编辑页、纸张、标尺、格式栏、批注、查找、页面设置、样式集与引用面板全部覆盖。
+- **导出**：HTML / PDF 补齐脚注、题注、交叉引用 CSS；docx 导出新增“脚注 / 题注 / 交叉引用”三类降级告知。
+
+### 21.2 关键实现
+
+- `src/editor/DocReference.ts` 定义四个 Tiptap 节点：`footnoteRef`（上标 atom）、`footnoteList`（文末脚注区 atom）、`captionLine`（题注 block）、`crossRef`（交叉引用 atom）；命令层提供 `listFootnotes / listCaptions / renumberReferences / addFootnote / updateFootnote / deleteFootnote / addCaption / insertCrossRef`。
+- 题注按“图 / 表”分别计数；`renumberReferences` 先收集所有题注应有序号，再逐节点写回，避免拿最终总数比较导致前面的题注不更新；交叉引用按 `targetId` 映射目标题注编号。
+- `src/components/ReferencePanel.tsx` 负责侧栏 UI；`DocEditor` 注册节点并暴露 `EditorHandle` 引用接口；`App` 增加 `dark` 状态、测试桥 `toggleTheme / isDark` 与引用命令。
+- `src/references.css` 承担深色覆盖与引用样式；深色变量整体替换 `--bg / --surface / --paper / --desk / --ink / --text`，欢迎页按钮、最近卡片、纸张与面板均有独立覆盖。
+- `src-tauri/src/docx.rs`：`captionLine` 写为居中加粗“图 N　正文”；`footnoteRef` 写为上标 `[N]`；`crossRef` 写为静态“图 N”；`footnoteList` 写为文末“脚注”区并逐条 `[N] 内容`；这些节点同时登记为降级项。
+- `src-tauri/src/lib.rs` 的 `inline_plain_text / block_plain_lines` 同步识别四个节点，字数统计与 MCP 纯文本不再漏字。
+- `src/editor/pageHtml.ts` 增加导出 HTML / PDF 的脚注、题注、交叉引用样式。
+
+### 21.3 验收
+
+- **1.0 E2E**：`review-1.0/e2e-1.0-run.txt` 全 PASS（脚注 1、题注 2、交叉引用、深色、持久化、保存重开、docx / HTML / PDF、900 宽、深色欢迎页、控制台 0 错误）。
+- **回归**：M0、M1、格式、M2、M3、M4、M5、M6、M7 全部通过；日志在 `review-1.0/regression/`。
+- **Rust**：`cargo test --release` 12 passed。
+- **MCP**：7 工具全过；`serverInfo.version=1.0.0`。
+- **安装版**：静默安装退出码 0；1.0 E2E、格式 E2E、MCP 全过；卸载退出码 0，目录删除，HKCU 无残留。记录 `review-1.0/install-smoke.txt`、`installed-1.0.txt`、`installed-format.txt`、`installed-mcp.txt`。
+
+正式截图在 `review-1.0/`：`001-1.0-dark-reference.png`、`002-1.0-captions.png`、`003-1.0-light-reference.png`、`004-1.0-editor-1280.png`、`005-1.0-editor-900.png`、`006-1.0-reopen.png`、`007-1.0-welcome-dark.png`；安装版截图在 `review-1.0/installed/`。
+
+### 21.4 已知边界
+
+- 脚注只做“文末脚注”，不做 Word 脚注域 / 页脚注释区；在 Word 中打开表现为普通文末段落，不能续编域。
+- 题注 / 交叉引用在 Penna 原生 `.docx` 内保留语义；导出普通 `.docx` 后为静态文本，重开不再自动编号。导出时会明确列出降级项。
+- 深色模式只覆盖 UI 与纸面，导出的 HTML / PDF 固定浅色纸面。
+- 修订模式、邮件合并、文本框 / SmartArt 高保真、尾注、多栏与竖排仍未实现。
+
+### 21.5 产物（v1.0.0）
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,250,624 B（4.05 MiB） | `1AD0CA4D7E379C4AF1E5BED690AEFEEA5FD1DD09954A17ED350EB59C4AB3FABD` |
+| `Penna_1.0.0_x64-setup.exe` | 1,549,131 B（1.48 MiB） | `B3ADCD3174FFC9BAF6BA389A8199D08B1C06A7CA2F07C34D10DAE0408410E15F` |
+| `Penna-1.0.0-portable-win64.zip` | 1,862,782 B（1.78 MiB） | `248B93C2711AE2A87DAA48E0FF0324C3D7F18BCA6CD0C0521C9B138B2F117337` |
+
+产物已复制到 `Penna/` 与套件根目录；Penna 目录内写入 `release-1.0.0.sha256` / `release-penna-1.0.0.sha256`，套件根目录用 `release-penna-1.0.0.sha256` 与 `release-notes-penna-1.0.0.md` 避免与 Soroban 同名；0.3.0–0.9.0 安装包保留作历史。安装版 exe 哈希为 `5847611A38CF0E3FF60EED555D8499AB03256A975095B41432AF052A991A8A88`。
+
+便携版含 `Penna.exe`、`LICENSE` 1,090 B、`release-1.0.0.sha256` 170 B、`release-notes-1.0.0.md` 2,295 B；解压后 exe 哈希与发布件一致。
+
+*小方工作室 · Penna · 1.0.0 引用体系与深色模式 ｜ Papyra 办公套件 ｜ 2026-11-28*
 
 
 

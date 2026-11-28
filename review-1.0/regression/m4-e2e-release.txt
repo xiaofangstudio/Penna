@@ -1,0 +1,11 @@
+COMMENT1 {"threads":[{"id":"c-mwzoey9j-2ad79","quote":"四、块级样式","body":"这一段的开头可以再压缩一句，避免和下文重复。","resolved":false,"createdAt":1795825969400,"replies":[]}],"marks":[{"id":"c-mwzoey9j-2ad79","resolved":false}]}
+COMMENT2 {"threads":2,"marks":2}
+REPLY_RESOLVE {"threads":[{"id":"c-mwzoezxv-gpccl","quote":"五、字符样式","body":"这里的表格要不要补一列备注？","resolved":false,"createdAt":1795825971572,"replies":[]},{"id":"c-mwzoey9j-2ad79","quote":"四、块级样式","body":"这一段的开头可以再压缩一句，避免和下文重复。","resolved":true,"createdAt":1795825969400,"replies":[{"id":"r-mwzof0qt","body":"已确认，下版补上备注列。","createdAt":1795825972613}]}],"marks":[{"id":"c-mwzoey9j-2ad79","resolved":true},{"id":"c-mwzoezxv-gpccl","resolved":false}]}
+REOPEN {"threads":2,"marks":2,"title":"M4-批注"}
+DOCX COMMENT WARNING {"kind":"批注","count":2,"detail":"此导出副本不写入批注线程与正文标记；用“保存”写入 .docx 会保留批注"}
+EXPORTS {"exportHtml":{"path":"D:\\20533\\deskbox\\fangwork\\Papyra\\Penna\\review-1.0\\regression\\M4-导出.html","bytes":25899},"exportPdf":{"path":"D:\\20533\\deskbox\\fangwork\\Papyra\\Penna\\review-1.0\\regression\\M4-导出.pdf","bytes":408159},"exportMd":{"path":"D:\\20533\\deskbox\\fangwork\\Papyra\\Penna\\review-1.0\\regression\\M4-导出.md","bytes":18001}}
+FILES {"htmlBytes":23395,"pages":3,"mdBytes":15353,"pdfBytes":408159}
+PRINT OK {"called":true,"framesDuring":1,"framesLeft":0}
+PANEL900 {"x":594,"y":60,"right":890,"bottom":610,"width":296}
+ERRORS []
+M4 COMMENTS AND EXPORT E2E OK
