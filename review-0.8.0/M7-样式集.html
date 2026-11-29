@@ -47,6 +47,15 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose .doc-toc-page { color: #7a8394; }
 .penna-prose .doc-toc-row.level-2 { padding-left: 8pt; }
 .penna-prose .doc-toc-row.level-3, .penna-prose .doc-toc-row.level-4, .penna-prose .doc-toc-row.level-5, .penna-prose .doc-toc-row.level-6 { padding-left: 16pt; }
+.penna-prose .doc-footnote-ref { vertical-align: super; font-size: .64em; font-weight: 700; color: #2f6fdd; line-height: 0; }
+.penna-prose .doc-footnote-list { margin-top: 18pt; padding-top: 6pt; border-top: .5pt solid #d5dbe9; color: #5c6578; font-size: 9pt; line-height: 1.65; }
+.penna-prose .doc-footnote-title { margin-bottom: 3pt; color: #222733; font-size: 9.5pt; font-weight: 700; letter-spacing: .08em; }
+.penna-prose .doc-footnote-item { display: flex; gap: 5pt; margin: 0 0 2pt; }
+.penna-prose .doc-footnote-num { flex: 0 0 auto; color: #2f6fdd; font-weight: 700; }
+.penna-prose .doc-footnote-text { flex: 1; }
+.penna-prose .doc-caption { display: flex; gap: 6pt; justify-content: center; margin: 4pt 0 10pt; color: #5c6578; font-size: 9.5pt; text-align: center; text-indent: 0; }
+.penna-prose .doc-caption-prefix { font-weight: 700; color: #222733; }
+.penna-prose .doc-cross-ref { color: #2f6fdd; }
 @page { size: var(--page-size); margin: 0; }
 @media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
 @media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }
@@ -55,12 +64,12 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 <body>
 <section class="page">
   <div class="page-header"><span>M7-样式集</span><span>PENNA</span></div>
-  <div class="page-content"><div class="penna-prose"><h2>0.8.0 样式集</h2>
+  <div class="page-content"><div class="penna-prose"><h2>0.9.0 文档格式与样式集</h2>
 <p style="text-align: justify;">正文第一段：样式集让同类段落一次套用，改一处即全篇同步。</p>
 <p data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;body&quot;,&quot;before&quot;:0,&quot;bold&quot;:false,&quot;color&quot;:&quot;#596273&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:15,&quot;id&quot;:&quot;ps-abstract&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;摘要&quot;}" data-style-name="摘要" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 15px; color: rgb(89, 98, 115); font-weight: 400; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">摘要段落：用于开篇概述，字号略小、行距更松。</p>
 <p data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;body&quot;,&quot;before&quot;:0,&quot;bold&quot;:false,&quot;color&quot;:&quot;#596273&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:15,&quot;id&quot;:&quot;ps-abstract&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;摘要&quot;}" data-style-name="摘要" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 15px; color: rgb(89, 98, 115); font-weight: 400; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">第二段摘要：多段选中后一次套用，保持同样的字号与色彩。</p>
 <div class="tableWrapper"><table style="min-width: 25px;"><colgroup><col style="min-width: 25px;"></colgroup><tbody><tr><td colspan="1" rowspan="1"><p>表格内段落也可套用样式</p></td></tr></tbody></table></div>
-<h2 data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;h2&quot;,&quot;before&quot;:0,&quot;bold&quot;:true,&quot;color&quot;:&quot;#b42318&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:19,&quot;id&quot;:&quot;ps-mwyzbhm9-jp57r&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;重点&quot;}" data-style-name="重点" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 19px; color: rgb(180, 35, 24); font-weight: 700; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">结尾：删除样式会清除全篇同编号段落的样式属性。</h2></div></div>
+<h2 data-penna-style="{&quot;after&quot;:14,&quot;align&quot;:&quot;justify&quot;,&quot;base&quot;:&quot;h2&quot;,&quot;before&quot;:0,&quot;bold&quot;:true,&quot;color&quot;:&quot;#b42318&quot;,&quot;fontFamily&quot;:&quot;\&quot;Songti SC\&quot;, \&quot;SimSun\&quot;, \&quot;Noto Serif CJK SC\&quot;, serif&quot;,&quot;fontSize&quot;:19,&quot;id&quot;:&quot;ps-mx1qd1cj-5t91m&quot;,&quot;italic&quot;:false,&quot;lineHeight&quot;:1.7,&quot;name&quot;:&quot;重点&quot;}" data-style-name="重点" style="text-align: justify; font-family: &quot;Songti SC&quot;, SimSun, &quot;Noto Serif CJK SC&quot;, serif; font-size: 19px; color: rgb(180, 35, 24); font-weight: 700; font-style: normal; line-height: 1.7; margin-top: 0px; margin-bottom: 14px;">结尾：删除样式会清除全篇同编号段落的样式属性。</h2></div></div>
   <div class="page-footer"><span>第 1 页 / 共 1 页</span></div>
 </section>
 </body>

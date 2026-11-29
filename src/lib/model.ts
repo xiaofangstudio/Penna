@@ -2,6 +2,14 @@ import type { JSONContent } from "@tiptap/core";
 
 export type PageNumberAlign = "left" | "center" | "right";
 
+export type FooterMode = "both" | "page" | "none";
+
+export const FOOTER_TEMPLATE: Record<FooterMode, string> = {
+  both: "第 {page} 页 / 共 {pages} 页",
+  page: "{page}",
+  none: "",
+};
+
 export type PageSettings = {
   paper: string;
   widthMm: number;
@@ -12,6 +20,11 @@ export type PageSettings = {
   marginRightMm: number;
   header: string;
   footer: string;
+  footerMode: FooterMode;
+  headerFirst: boolean;
+  firstHeader: string;
+  evenOdd: boolean;
+  evenHeader: string;
   pageNumberAlign: PageNumberAlign;
   showPageNumber: boolean;
   showRuler: boolean;
@@ -68,6 +81,11 @@ export const A4_PAGE: PageSettings = {
   marginRightMm: 25,
   header: "",
   footer: "第 {page} 页 / 共 {pages} 页",
+  footerMode: "both",
+  headerFirst: false,
+  firstHeader: "",
+  evenOdd: false,
+  evenHeader: "",
   pageNumberAlign: "center",
   showPageNumber: true,
   showRuler: true,

@@ -6,7 +6,7 @@ import puppeteer from "puppeteer-core";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-m0");
-const cdp = process.env.PENNA_CDP || "9446";
+const cdp = process.env.PENNA_CDP || "9462";
 const savePath = path.join(out, "M0-E2E.docx").replaceAll("\\", "/");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

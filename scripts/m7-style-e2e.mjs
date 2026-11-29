@@ -5,7 +5,7 @@ import puppeteer from "puppeteer-core";
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.8.0");
 fs.mkdirSync(out, { recursive: true });
-const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9465";
+const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9462";
 const savePath = path.join(out, "M7-样式集.docx");
 const htmlPath = path.join(out, "M7-样式集.html");
 const docxPath = path.join(out, "M7-样式集-导出.docx");

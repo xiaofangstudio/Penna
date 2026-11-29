@@ -134,6 +134,16 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     if let Some(sect) = body.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, "sectPr"))) {
         page_value = Some(parse_page(sect, &rels, &mut zip));
     }
+    let settings_xml = read_entry(&mut zip, "word/settings.xml").unwrap_or_default();
+    let even_odd = settings_xml.contains("<w:evenAndOddHeaders");
+    match page_value.as_mut() {
+        Some(page) => {
+            page["evenOdd"] = json!(even_odd);
+        }
+        None => {
+            page_value = Some(json!({ "evenOdd": even_odd }));
+        }
+    }
 
     let document = json!({ "type": "doc", "content": blocks });
     let text = crate::extract_text(&document);
@@ -450,6 +460,15 @@ fn parse_table(
     json!({ "type": "table", "content": rows })
 }
 
+fn reference_matches(node: Node, expected: Option<&str>) -> bool {
+    let kind = node.attribute((W_NS, "type"));
+    match expected {
+        Some("default") => kind.map(|value| value == "default").unwrap_or(true),
+        Some(wanted) => kind == Some(wanted),
+        None => true,
+    }
+}
+
 fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Value {
     let mut width = 210.0;
     let mut height = 297.0;
@@ -483,8 +502,26 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
     } else {
         "Custom"
     };
-    let header = read_part_text(sect, "headerReference", rels, zip);
-    let footer = read_part_text(sect, "footerReference", rels, zip);
+    let header = read_part_text(sect, "headerReference", Some("default"), rels, zip);
+    let first_header = read_part_text(sect, "headerReference", Some("first"), rels, zip);
+    let even_header = read_part_text(sect, "headerReference", Some("even"), rels, zip);
+    let footer = read_part_text(sect, "footerReference", None, rels, zip);
+    let footer_xml = read_part_xml(sect, "footerReference", None, rels, zip).unwrap_or_default();
+    let footer_mode = if footer_xml.contains("NUMPAGES") {
+        "both"
+    } else if footer_xml.contains("PAGE") {
+        "page"
+    } else if footer.as_ref().map(|text| !text.is_empty()).unwrap_or(false) {
+        "both"
+    } else {
+        "none"
+    };
+    let footer_template = match footer_mode {
+        "both" if footer_xml.contains("NUMPAGES") => "第 {page} 页 / 共 {pages} 页".to_string(),
+        "page" if footer_xml.contains("PAGE") => "{page}".to_string(),
+        _ => footer.unwrap_or_default(),
+    };
+    let header_first = find_child(sect, "titlePg").is_some();
     json!({
         "paper": paper,
         "widthMm": width,
@@ -494,12 +531,16 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
         "marginBottom": bottom,
         "marginLeft": left,
         "header": header,
-        "footer": footer
+        "footer": footer_template,
+        "footerMode": footer_mode,
+        "headerFirst": header_first,
+        "firstHeader": first_header,
+        "evenHeader": even_header
     })
 }
 
-fn read_part_text(sect: Node, tag: &str, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Option<String> {
-    let reference = sect.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, tag)))?;
+fn read_part_text(sect: Node, tag: &str, expected_type: Option<&str>, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Option<String> {
+    let reference = sect.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, tag)) && reference_matches(*node, expected_type))?;
     let id = reference.attribute((R_NS, "id"))?;
     let rel = rels.get(id)?;
     if rel.external {
@@ -513,6 +554,17 @@ fn read_part_text(sect: Node, tag: &str, rels: &HashMap<String, Relationship>, z
     } else {
         Some(text)
     }
+}
+
+fn read_part_xml(sect: Node, tag: &str, expected_type: Option<&str>, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Option<String> {
+    let reference = sect.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, tag)) && reference_matches(*node, expected_type))?;
+    let id = reference.attribute((R_NS, "id"))?;
+    let rel = rels.get(id)?;
+    if rel.external {
+        return None;
+    }
+    let path = rel_zip_path(&rel.target, "word");
+    read_entry(zip, &path).ok()
 }
 
 fn text_from_xml(xml: &str) -> String {
@@ -715,34 +767,58 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     let header = page.get("header").and_then(Value::as_str).unwrap_or("").trim();
     let footer = page.get("footer").and_then(Value::as_str).unwrap_or("").trim();
     let show_page = page.get("showPageNumber").and_then(Value::as_bool).unwrap_or(false);
+    let footer_mode = page.get("footerMode").and_then(Value::as_str).unwrap_or("both");
+    let footer_mode = match footer_mode {
+        "page" => "page",
+        "none" => "none",
+        _ => "both",
+    };
     let footer_text = if footer.is_empty() && show_page { "第 {page} 页 / 共 {pages} 页" } else { footer };
+    let header_first = page.get("headerFirst").and_then(Value::as_bool).unwrap_or(false);
+    let first_header = page.get("firstHeader").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let even_odd = page.get("evenOdd").and_then(Value::as_bool).unwrap_or(false);
+    let even_header = page.get("evenHeader").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let has_default_header = !header.is_empty();
+    let has_first_header = header_first && !first_header.is_empty();
+    let has_even_header = even_odd && !even_header.is_empty();
+    let has_footer = footer_mode != "none" && (!footer_text.is_empty() || show_page);
     let mut extra = String::new();
-    if !header.is_empty() {
+    if has_default_header {
         extra.push_str("<Relationship Id=\"rIdHeader\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>");
     }
-    if !footer_text.is_empty() {
+    if has_first_header {
+        extra.push_str("<Relationship Id=\"rIdHeaderFirst\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header2.xml\"/>");
+    }
+    if has_even_header {
+        extra.push_str("<Relationship Id=\"rIdHeaderEven\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header3.xml\"/>");
+    }
+    if has_footer {
         extra.push_str("<Relationship Id=\"rIdFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>");
+    }
+    if even_odd {
+        extra.push_str("<Relationship Id=\"rIdSettings\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>");
     }
     let rels_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{REL_NS}\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>{}{}</Relationships>",
         extra,
         ctx.rels.join("")
     );
-    let header_xml = (!header.is_empty()).then(|| format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{}\"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p></w:hdr>",
-        align_value(page.get("pageNumberAlign").and_then(Value::as_str)),
-        esc(header)
-    ));
-    let footer_xml = (!footer_text.is_empty()).then(|| format!(
+    let header_xml = has_default_header.then(|| header_part(&header, align_value(page.get("pageNumberAlign").and_then(Value::as_str))));
+    let first_header_xml = has_first_header.then(|| header_part(&first_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str))));
+    let even_header_xml = has_even_header.then(|| header_part(&even_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str))));
+    let footer_xml = has_footer.then(|| format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:ftr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{}\"/></w:pPr>{}</w:p></w:ftr>",
         align_value(page.get("pageNumberAlign").and_then(Value::as_str)),
-        footer_runs(footer_text)
+        footer_runs_mode(footer_mode, footer_text)
     ));
+    let settings_xml = even_odd.then(|| {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:evenAndOddHeaders/></w:settings>".to_string()
+    });
 
     let mut zip = ZipWriter::new(File::create(&target).map_err(|e| format!("创建 docx 失败：{e}"))?);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut parts: Vec<(String, Vec<u8>)> = vec![
-        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &footer_xml.is_some(), &ctx.media).into_bytes()),
+        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &first_header_xml.is_some(), &even_header_xml.is_some(), &footer_xml.is_some(), &settings_xml.is_some(), &ctx.media).into_bytes()),
         ("_rels/.rels".into(), root_rels().into_bytes()),
         ("word/document.xml".into(), document_xml.into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels_xml.into_bytes()),
@@ -758,6 +834,15 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     }
     if let Some(xml) = header_xml {
         parts.push(("word/header1.xml".into(), xml.into_bytes()));
+    }
+    if let Some(xml) = first_header_xml {
+        parts.push(("word/header2.xml".into(), xml.into_bytes()));
+    }
+    if let Some(xml) = even_header_xml {
+        parts.push(("word/header3.xml".into(), xml.into_bytes()));
+    }
+    if let Some(xml) = settings_xml {
+        parts.push(("word/settings.xml".into(), xml.into_bytes()));
     }
     if let Some(xml) = footer_xml {
         parts.push(("word/footer1.xml".into(), xml.into_bytes()));
@@ -779,6 +864,14 @@ fn document_title(document: &Value) -> String {
     crate::extract_text(document).lines().next().unwrap_or("Penna 文档").chars().take(80).collect()
 }
 
+fn header_part(text: &str, align: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{align}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p></w:hdr>",
+        align = align,
+        text = esc(text)
+    )
+}
+
 fn align_value(value: Option<&str>) -> &'static str {
     match value {
         Some("right") => "right",
@@ -787,44 +880,47 @@ fn align_value(value: Option<&str>) -> &'static str {
     }
 }
 
-fn footer_runs(template: &str) -> String {
-    let mut runs = String::new();
-    let mut rest = template;
-    while let Some(index) = rest.find('{') {
-        let (before, after) = rest.split_at(index);
-        if !before.is_empty() {
-            runs.push_str(&run_text(before));
+fn footer_runs_mode(mode: &str, _template: &str) -> String {
+    match mode {
+        "page" => field_runs(" PAGE ", "1"),
+        "none" => String::new(),
+        _ => {
+            let mut runs = String::new();
+            runs.push_str(&run_text("第 "));
+            runs.push_str(&field_runs(" PAGE ", "1"));
+            runs.push_str(&run_text(" 页 / 共 "));
+            runs.push_str(&field_runs(" NUMPAGES ", "1"));
+            runs.push_str(&run_text(" 页"));
+            runs
         }
-        let Some(end) = after.find('}') else {
-            runs.push_str(&run_text(after));
-            return runs;
-        };
-        let field = &after[1..end];
-        if field == "page" || field == "pages" {
-            let code = if field == "page" { " PAGE " } else { " NUMPAGES " };
-            runs.push_str(&format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"));
-        } else {
-            runs.push_str(&run_text(&after[..end + 1]));
-        }
-        rest = &after[end + 1..];
     }
-    if !rest.is_empty() {
-        runs.push_str(&run_text(rest));
-    }
-    runs
+}
+
+fn field_runs(code: &str, cached: &str) -> String {
+    format!(
+        "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>{}</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+        esc(cached)
+    )
 }
 
 fn run_text(text: &str) -> String {
     format!("<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(text))
 }
 
+fn margin_mm(page: &Value, mm_key: &str, legacy_key: &str, fallback: f64) -> f64 {
+    page.get(mm_key)
+        .and_then(Value::as_f64)
+        .or_else(|| page.get(legacy_key).and_then(Value::as_f64))
+        .unwrap_or(fallback)
+}
+
 fn section_xml(page: &Value, has_rels: bool) -> String {
     let width = page.get("widthMm").and_then(Value::as_f64).unwrap_or(210.0);
     let height = page.get("heightMm").and_then(Value::as_f64).unwrap_or(297.0);
-    let top = page.get("marginTop").and_then(Value::as_f64).unwrap_or(25.4);
-    let right = page.get("marginRight").and_then(Value::as_f64).unwrap_or(25.4);
-    let bottom = page.get("marginBottom").and_then(Value::as_f64).unwrap_or(25.4);
-    let left = page.get("marginLeft").and_then(Value::as_f64).unwrap_or(25.4);
+    let top = margin_mm(page, "marginTopMm", "marginTop", 25.4);
+    let right = margin_mm(page, "marginRightMm", "marginRight", 25.4);
+    let bottom = margin_mm(page, "marginBottomMm", "marginBottom", 25.4);
+    let left = margin_mm(page, "marginLeftMm", "marginLeft", 25.4);
     let twip = |mm: f64| (mm / 25.4 * 1440.0).round() as i64;
     let orient = if width > height { " w:orient=\"landscape\"" } else { "" };
     let header = if has_rels && page.get("header").and_then(Value::as_str).map(|value| !value.trim().is_empty()).unwrap_or(false) {
@@ -832,15 +928,32 @@ fn section_xml(page: &Value, has_rels: bool) -> String {
     } else {
         ""
     };
+    let header_first = page.get("headerFirst").and_then(Value::as_bool).unwrap_or(false);
+    let first_header = page.get("firstHeader").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let first = if has_rels && header_first && !first_header.is_empty() {
+        "<w:headerReference w:type=\"first\" r:id=\"rIdHeaderFirst\"/>"
+    } else {
+        ""
+    };
+    let even_odd = page.get("evenOdd").and_then(Value::as_bool).unwrap_or(false);
+    let even_header = page.get("evenHeader").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let even = if has_rels && even_odd && !even_header.is_empty() {
+        "<w:headerReference w:type=\"even\" r:id=\"rIdHeaderEven\"/>"
+    } else {
+        ""
+    };
     let footer_text = page.get("footer").and_then(Value::as_str).unwrap_or("").trim();
     let show_page = page.get("showPageNumber").and_then(Value::as_bool).unwrap_or(false);
-    let footer = if has_rels && (!footer_text.is_empty() || show_page) {
+    let footer_mode = page.get("footerMode").and_then(Value::as_str).unwrap_or("both");
+    let has_footer_ref = has_rels && footer_mode != "none" && (!footer_text.is_empty() || show_page);
+    let footer = if has_footer_ref {
         "<w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/>"
     } else {
         ""
     };
+    let title_pg = if header_first { "<w:titlePg/>" } else { "" };
     format!(
-        "<w:sectPr>{header}{footer}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
+        "<w:sectPr>{header}{first}{even}{footer}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>{title_pg}</w:sectPr>",
         twip(width),
         twip(height),
         twip(top),
@@ -1145,7 +1258,14 @@ fn render_ordered_list(node: &Value, ctx: &mut Ctx) -> String {
     out
 }
 
-fn content_types(header: &bool, footer: &bool, media: &[(String, Vec<u8>)]) -> String {
+fn content_types(
+    header1: &bool,
+    header2: &bool,
+    header3: &bool,
+    footer: &bool,
+    settings: &bool,
+    media: &[(String, Vec<u8>)],
+) -> String {
     let mut defaults = String::from("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>");
     let mut has_png = false;
     let mut has_jpeg = false;
@@ -1158,10 +1278,13 @@ fn content_types(header: &bool, footer: &bool, media: &[(String, Vec<u8>)]) -> S
     if has_png { defaults.push_str("<Default Extension=\"png\" ContentType=\"image/png\"/>"); }
     if has_jpeg { defaults.push_str("<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>"); }
     if has_gif { defaults.push_str("<Default Extension=\"gif\" ContentType=\"image/gif\"/>"); }
-    let header = if *header { "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>" } else { "" };
+    let header1 = if *header1 { "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>" } else { "" };
+    let header2 = if *header2 { "<Override PartName=\"/word/header2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>" } else { "" };
+    let header3 = if *header3 { "<Override PartName=\"/word/header3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>" } else { "" };
     let footer = if *footer { "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>" } else { "" };
+    let settings = if *settings { "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>" } else { "" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header}{footer}</Types>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>{settings}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header1}{header2}{header3}{footer}</Types>"
     )
 }
 
@@ -1275,6 +1398,47 @@ mod tests {
         assert!(styles_xml.contains("<w:b/>"));
         assert!(styles_xml.contains("<w:color w:val=\"b42318\"/>"));
         assert!(styles_xml.contains("<w:sz w:val=\"38\"/>"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_header_rules() {
+        let path = temp_path("headers");
+        let document = json!({ "type": "doc", "content": [
+            { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "首页标题" }] },
+            { "type": "paragraph", "content": [{ "type": "text", "text": "正文" }] }
+        ]});
+        let page = json!({
+            "widthMm": 210, "heightMm": 297,
+            "marginTopMm": 25, "marginRightMm": 25, "marginBottomMm": 25, "marginLeftMm": 25,
+            "header": "默认页眉", "footer": "第 {page} 页",
+            "headerFirst": true, "firstHeader": "首页页眉",
+            "evenOdd": true, "evenHeader": "偶数页页眉"
+        });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut document_xml).unwrap();
+        assert!(document_xml.contains("<w:titlePg/>"));
+        assert!(document_xml.contains("w:type=\"first\""));
+        assert!(document_xml.contains("w:type=\"even\""));
+        let mut settings_xml = String::new();
+        archive.by_name("word/settings.xml").unwrap().read_to_string(&mut settings_xml).unwrap();
+        assert!(settings_xml.contains("<w:evenAndOddHeaders/>"));
+        let mut h2 = String::new();
+        archive.by_name("word/header2.xml").unwrap().read_to_string(&mut h2).unwrap();
+        assert!(h2.contains("首页页眉"));
+        let mut h3 = String::new();
+        archive.by_name("word/header3.xml").unwrap().read_to_string(&mut h3).unwrap();
+        assert!(h3.contains("偶数页页眉"));
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let page = imported.page.unwrap();
+        assert_eq!(page["headerFirst"], json!(true));
+        assert_eq!(page["header"], json!("默认页眉"));
+        assert_eq!(page["firstHeader"].as_str(), Some("首页页眉"));
+        assert_eq!(page["evenOdd"], json!(true));
+        assert_eq!(page["evenHeader"].as_str(), Some("偶数页页眉"));
         let _ = std::fs::remove_file(path);
     }
 

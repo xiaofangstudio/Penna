@@ -6,7 +6,7 @@ import puppeteer from "puppeteer-core";
 const requireFromSoroban = createRequire(path.resolve("..", "Soroban", "package.json"));
 const JSZip = requireFromSoroban("jszip");
 
-const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9460";
+const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9462";
 const out = path.resolve("review-features");
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

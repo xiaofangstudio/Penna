@@ -5,7 +5,7 @@ import puppeteer from "puppeteer-core";
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.3.0", "release");
 const packagePath = path.join(out, "M2-E2E.docx");
-const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9445";
+const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9462";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -55,7 +55,12 @@ if (JSON.stringify(initial.toc) !== JSON.stringify(initial.headings)) throw new 
 async function openPagePanel() {
   if (await page.evaluate(() => Boolean(document.querySelector(".page-panel")))) return;
   await page.evaluate(() => {
-    const button = [...document.querySelectorAll(".doc-tools .icon-btn")].find((item) => item.title === "页面设置");
+    const tab = [...document.querySelectorAll(".doc-tabs button")].find((item) => item.textContent?.trim() === "布局");
+    if (tab instanceof HTMLElement) tab.click();
+  });
+  await sleep(200);
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll(".rb-large")].find((item) => item.title === "页面设置");
     if (button instanceof HTMLElement) button.click();
   });
   await sleep(350);

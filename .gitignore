@@ -14,3 +14,7 @@ tmp-*/
 # ===== e2e / CDP 临时工程 =====
 tmp-e2e/
 *.bak
+
+# ---- 无头浏览器缓存（体积巨大，不入库） ----
+review-*/edge-headless/
+

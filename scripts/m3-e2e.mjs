@@ -4,7 +4,7 @@ import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.4.0");
-const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9449";
+const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9462";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const source = process.env.PENNA_SOURCE || path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
@@ -31,14 +31,13 @@ await sleep(1200);
 await page.waitForFunction(() => window.__penna.editor.pages() >= 3, { timeout: 30000 });
 
 await page.evaluate(() => {
-  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出 / 打印");
+  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出与打印");
   if (button instanceof HTMLElement) button.click();
 });
-await page.waitForSelector(".docx-menu", { timeout: 5000 });
+await page.waitForFunction(() => document.querySelector(".doc-ribbon .rb-large") != null, { timeout: 5000 });
 await sleep(200);
 await page.screenshot({ path: path.join(out, "930-docx-menu.png") });
 await page.keyboard.press("Escape");
-await page.waitForFunction(() => !document.querySelector(".docx-menu"), { timeout: 3000 });
 
 const exportedOk = await page.evaluate(async (file) => await window.__penna.exportDocx(file), exported);
 if (!exportedOk) throw new Error("导出 docx 失败");
@@ -108,13 +107,13 @@ if (reopened.state.title !== "M3-导入") throw new Error(".docx 重开标题不
 await page.setViewport({ width: 900, height: 620, deviceScaleFactor: 1 });
 await sleep(300);
 await page.evaluate(() => {
-  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出 / 打印");
+  const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出与打印");
   if (button instanceof HTMLElement) button.click();
 });
-await page.waitForSelector(".docx-menu", { timeout: 5000 });
+await page.waitForSelector(".doc-ribbon .rb-large", { timeout: 5000 });
 await sleep(200);
 const menu = await page.evaluate(() => {
-  const element = document.querySelector(".docx-menu");
+  const element = document.querySelector(".doc-ribbon");
   const rect = element.getBoundingClientRect();
   return { x: Math.round(rect.x), y: Math.round(rect.y), right: Math.round(rect.right), bottom: Math.round(rect.bottom), width: Math.round(rect.width) };
 });

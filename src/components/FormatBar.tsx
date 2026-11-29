@@ -238,7 +238,7 @@ export function FormatBar({
   return (
     <div className="format-bar" ref={wrapRef}>
       <div className="format-track">
-        <div className="format-group">
+        <div className="format-group" data-label="字符">
           <button className={`tool-btn ${editor.isActive("bold") ? "active" : ""}`} title="加粗 Ctrl+B" onClick={() => editor.chain().focus().toggleBold().run()}>
             <span className="glyph bold">B</span>
           </button>
@@ -258,7 +258,7 @@ export function FormatBar({
 
         <span className="format-sep" />
 
-        <div className="format-group">
+        <div className="format-group" data-label="字号">
           <select
             className="fmt-select size"
             title="字号"
@@ -283,7 +283,7 @@ export function FormatBar({
 
         <span className="format-sep" />
 
-        <div className="format-group">
+        <div className="format-group" data-label="对齐">
           <button className={`tool-btn ${editor.isActive({ textAlign: "left" }) ? "active" : ""}`} title="左对齐" onClick={() => editor.chain().focus().setTextAlign("left").run()}>
             <Icon name="align-left" size={17} />
           </button>
@@ -300,7 +300,7 @@ export function FormatBar({
 
         <span className="format-sep" />
 
-        <div className="format-group">
+        <div className="format-group" data-label="文字效果">
           <div className="fmt-anchor">
             <button className={`tool-btn ${currentColor ? "active" : ""}`} title="文字颜色" onClick={() => setOpen(open === "color" ? null : "color")}>
               <Icon name="palette" size={17} />
@@ -392,7 +392,7 @@ export function FormatBar({
 
         <span className="format-sep" />
 
-        <div className="format-group">
+        <div className="format-group" data-label="列表">
           <button className={`tool-btn ${editor.isActive("bulletList") ? "active" : ""}`} title="无序列表" onClick={() => editor.chain().focus().toggleBulletList().run()}>
             <Icon name="list" size={17} />
           </button>
@@ -409,7 +409,7 @@ export function FormatBar({
 
         <span className="format-sep" />
 
-        <div className="format-group">
+        <div className="format-group" data-label="对象">
           <div className="fmt-anchor">
             <button className={`tool-btn ${inTable ? "active" : ""}`} title="表格" onClick={() => setOpen(open === "table" ? null : "table")}>
               <Icon name="table" size={17} />
@@ -543,3 +543,4 @@ export function FormatBar({
     </div>
   );
 }
+

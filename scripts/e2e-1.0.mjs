@@ -5,7 +5,7 @@ import puppeteer from "puppeteer-core";
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-1.0");
 fs.mkdirSync(out, { recursive: true });
-const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9460";
+const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9462";
 const savePath = path.join(out, "M15-1.0.docx");
 const exportPath = path.join(out, "M15-1.0-导出.docx");
 const htmlPath = path.join(out, "M15-1.0-导出.html");
@@ -93,8 +93,12 @@ const clickText = (selector, text) => page.evaluate((sel, value) => {
   return false;
 }, selector, text);
 
+await page.evaluate(() => {
+  [...document.querySelectorAll(".doc-tabs button")].find((i) => i.textContent?.trim() === "引用")?.click();
+});
+await sleep(200);
 check("打开引用面板", await page.evaluate(() => {
-  const target = document.querySelector('button[title="脚注与题注"]');
+  const target = [...document.querySelectorAll(".rb-large")].find((b) => b.title === "脚注与题注");
   if (target instanceof HTMLElement) { target.click(); return true; }
   return false;
 }));
@@ -111,7 +115,13 @@ await sleep(200);
 await page.evaluate(() => window.__penna.toggleTheme());
 await sleep(400);
 check("切回浅色", !(await page.evaluate(() => window.__penna.isDark())));
-await page.evaluate(() => document.querySelector('button[title="脚注与题注"]')?.click());
+await page.evaluate(() => {
+  [...document.querySelectorAll(".doc-tabs button")].find((i) => i.textContent?.trim() === "引用")?.click();
+});
+await sleep(200);
+await page.evaluate(() => {
+  [...document.querySelectorAll(".rb-large")].find((b) => b.title === "脚注与题注")?.click();
+});
 await page.waitForSelector(".reference-panel", { timeout: 3000 });
 await sleep(350);
 await page.screenshot({ path: path.join(out, "003-1.0-light-reference.png") });

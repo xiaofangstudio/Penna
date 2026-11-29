@@ -6,7 +6,7 @@ import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.9.0");
-const cdp = process.env.PENNA_CDP || "9446";
+const cdp = process.env.PENNA_CDP || "9462";
 const txtPath = path.join(out, "M8-纯文本.txt");
 const docxPath = path.join(out, "M8-标准文档.docx");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

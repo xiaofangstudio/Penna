@@ -11,6 +11,7 @@ const review = process.env.PENNA_REVIEW_DIR || path.join(root, "review-m0");
 const sample = process.env.PENNA_SAMPLE || path.join(root, "review-0.5.0", "regression", "M1-E2E.penna");
 assert.ok(fs.existsSync(exe), `缺少 ${exe}`);
 assert.ok(fs.existsSync(sample), `缺少 ${sample}，先跑 e2e-m0.mjs`);
+fs.mkdirSync(review, { recursive: true });
 
 const child = spawn(exe, ["--mcp"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 const responses = new Map();
@@ -58,14 +59,14 @@ const initialized = await rpc("initialize", {
   clientInfo: { name: "penna-e2e", version: "0.6.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "1.0.0");
+assert.equal(initialized.result?.serverInfo?.version, "1.4.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
 
 const catalog = await rpc("tools/list", {});
 const names = catalog.result.tools.map((tool) => tool.name);
-assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_read_text", "penna_validate_package", "penna_word_count"]);
+assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_outline", "penna_read_text", "penna_validate_package", "penna_word_count"]);
 for (const tool of catalog.result.tools) {
   assert.equal(tool.inputSchema.type, "object");
   assert.ok(tool.inputSchema.required.includes("path"));
@@ -84,7 +85,18 @@ assert.equal(info.title, expectedTitle);
 assert.ok(info.words > 1000, `字数异常 ${info.words}`);
 assert.ok(info.chars >= info.words);
 assert.ok(info.paragraphs >= 27, `段落数异常 ${info.paragraphs}`);
-log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段`);
+assert.ok(info.headers && typeof info.headers === "object", "info 缺少 headers 摘要");
+for (const key of ["header", "headerFirst", "firstHeader", "evenOdd", "evenHeader", "footer", "footerMode"]) {
+  assert.ok(key in info.headers, `headers 缺少字段 ${key}`);
+}
+assert.ok(["both", "page", "none"].includes(info.headers.footerMode), `footerMode 非法 ${info.headers.footerMode}`);
+assert.ok(Number.isInteger(info.tocItems) && info.tocItems >= 0, `tocItems 异常 ${info.tocItems}`);
+log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段 · 页眉页脚规则已返回 · 目录条目 ${info.tocItems}`);
+
+const outline = await call("penna_outline", { path: sample });
+assert.ok(outline.count >= 2, `大纲节点数异常 ${outline.count}`);
+assert.ok(outline.items.every((item) => typeof item.ordinal === "number" && item.level >= 1 && item.level <= 6 && typeof item.text === "string"));
+log(`penna_outline OK · ${outline.count} 个标题 · ${outline.items.map((i) => `H${i.level} ${i.text}`).join(" / ")}`);
 
 const text = await call("penna_read_text", { path: sample });
 assert.ok(text.text.startsWith("M1 能写"));

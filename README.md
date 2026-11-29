@@ -1,6 +1,6 @@
 # Penna · 小方工作室文字处理
 
-> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-28 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` + 引用体系与深色 `1.0.0` 已交付**
+> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-29 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` + 引用体系与深色 `1.0.0` + 图片变换 `1.1.0` + 功能区 `1.2.0` + 导航窗格与页眉规则 `1.3.0` + 页脚真实域与目录更新 `1.4.0` 已交付**
 > 对标 Microsoft Word / LibreOffice Writer ｜ 全中文 ｜ 本地优先 ｜ 零账号 ｜ 零 AI ｜ MIT
 > **Papyra 办公套件四件套之三**
 > 套件分色：**Penna 靛蓝** · Soroban 翠绿 · Lanterna 橙红 · Voluma 绛红
@@ -833,6 +833,40 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 | 截图 | `review-features/penna-image-transform.png` |
 
 *小方工作室 · Penna 1.1.0 · 功能补齐版 ｜ 2026-11-28*
+
+## 二十三 1.3.0 导航窗格与页眉规则（2026-11-29）
+
+### 23.1 新增能力
+
+- **文档导航窗格**：左侧按正文 Heading 1–6 实时抽取层级大纲树，层级缩进正确，支持单节点展开 / 折叠与全部展开 / 折叠；点击条目滚动定位到对应标题并高亮当前章节，滚动时随视口自动反选；正文新增 / 删除 / 改级 / 改文字后树实时刷新；无标题时显示空状态引导文案；窗格可收起，收起后编辑器宽度自适应、无横向溢出。
+- **页眉 / 页脚编辑**：页面设置面板补齐默认页眉、首页页眉、偶数页页眉输入；支持「首页不同」（`titlePg`）与「奇偶页不同」（`evenAndOddHeaders`）两条真实规则，未启用的规则输入禁用而非隐藏；规则写入 `.docx` 的 `sectPr` / `settings.xml` 与 header 部件关系，重开（自有导入 + OOXML 结构回读）后页眉内容与规则保留。
+- **MCP**：新增 `penna_outline` 读取标题大纲树；`penna_info` 返回页眉规则与文本摘要。
+
+### 23.2 验收
+
+- `npm run build` PASS：185 modules，CSS 68.33 kB（gzip 13.58 kB），JS index 646.31 kB（gzip 205.17 kB），`tsc` 0 错误。
+- `scripts/e2e-1.3.mjs` 34 PASS / 0 FAIL：大纲节点数量与层级、折叠 / 展开可见节点数、点击定位滚动位置与当前高亮、编辑后 1.5s 内出树、清空标题空状态、页眉导出后解压校验 `word/header*.xml` 与 `sectPr`（`titlePg`）、`settings.xml`（`evenAndOddHeaders`）、再导入回读页眉文本与规则。
+- 回归 `e2e-m0 / e2e-m1 / m2 / m3 / m4 / m5 / m6 / m7-style / e2e-1.0 / e2e-1.2 / e2e-image-transform / mcp-smoke` 全 0 FAIL；原生 Word COM 重开 `1.3-headers.docx`：`DifferentFirstPageHeaderFooter` 与 `OddAndEvenPagesHeaderFooter` 均为真，默认 / 首页 / 偶数页页眉文本读回一致。
+
+*小方工作室 · Penna 1.3.0 · 导航窗格与页眉规则 ｜ 2026-11-29*
+
+## 二十四 1.4.0 页脚真实域与目录更新（2026-11-29）
+
+### 24.1 新增能力
+
+- **页脚真实 PAGE / NUMPAGES 域**：页脚支持三种模式——「第 X 页 / 共 Y 页」「仅页码」「关闭」，在页面设置面板分段切换、可关闭。编辑器内按当前页 / 总页数显示预演值；落盘 `.docx` 时写入标准 OOXML 域（`fldChar begin` / `instrText " PAGE "`（或 `" NUMPAGES "`）/ `fldChar separate` / 缓存结果 / `fldChar end`），不把预演数字固化成静态文本；Word 打开后由 Word 自行重算页码与总页数。旧静态页脚文档导入时按 footer 部件内是否含 NUMPAGES / PAGE 域回判模式。
+- **目录更新做成真实动作**：已有目录不再是静态块。标题增 / 删 / 改后，点击引用页签「更新目录」按当前大纲与分页重新生成条目文本、层级与页码；面板提示「目录页码已更新 · N 个标题」；无标题时「插入目录 / 更新目录」按钮禁用。
+- **MCP**：`penna_info` 的页眉摘要增加 `footer` / `footerMode`（`both` / `page` / `none`）；顶层增加 `tocItems` 目录条目数。
+
+### 24.2 验收
+
+- `npm run build` PASS：185 modules，CSS 68.39 kB（gzip 13.60 kB），JS index 646.88 kB（gzip 205.41 kB），`tsc` 0 错误。
+- `scripts/e2e-1.4.mjs` 33 PASS / 0 FAIL：两种页脚模式导出后解压 `word/footer1.xml` 断言 `fldChar` begin / separate / end 与 `instrText` PAGE / NUMPAGES；关闭模式无 footer 部件与 `footerReference`；自有导入回读 `footerMode` 与页脚模板；目录插入、改标题后点更新目录，条目文本刷新、页码跟随、条目数反馈正确，无标题时按钮禁用。
+- 原生 Word COM 重开：both 页脚域 2 个，代码 `PAGE | NUMPAGES`，文本「第 1 页 / 共 8 页」；纯页码页脚域 1 个，代码 `PAGE`，文本「1」。
+- 回归 `e2e-m0 / e2e-m1 / m2 / m3 / m4 / m5 / m6 / m7-style / e2e-1.0（37）/ e2e-1.2（25）/ e2e-1.3（34）/ e2e-image-transform（13）/ mcp-smoke` 全 0 FAIL。
+- 截图 `review-1.4`：页脚两种模式、目录更新前后各一张，1600×1000 与 900×760 两套尺寸。
+
+*小方工作室 · Penna 1.4.0 · 页脚真实域与目录更新 ｜ 2026-11-29*
 
 
 

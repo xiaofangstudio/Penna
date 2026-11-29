@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -17,7 +18,7 @@ import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
 import TableCell from "@tiptap/extension-table-cell";
 import type { PageMetrics, PageSettings } from "../lib/model";
-import { countText, MM_TO_PX, pageMetrics, type CommentThread } from "../lib/model";
+import { countText, MM_TO_PX, pageMetrics, PAPER_PRESETS, type CommentThread } from "../lib/model";
 import { PageGaps } from "../editor/PageGaps";
 import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
@@ -36,6 +37,7 @@ import { CommentsPanel } from "./CommentsPanel";
 import { FindReplacePanel } from "./FindReplacePanel";
 import { StylePanel } from "./StylePanel";
 import { ReferencePanel } from "./ReferencePanel";
+import { OutlinePane, type OutlineItem } from "./OutlinePane";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -49,6 +51,7 @@ export type EditorHandle = {
   insertToc: () => string;
   refreshToc: () => string;
   tocInfo: () => { count: number; items: TocItem[] };
+  setHeadingText: (ordinal: number, text: string) => boolean;
   addComment: (body: string) => boolean;
   selectComment: (id: string) => boolean;
   commentMarks: () => { id: string; resolved: boolean }[];
@@ -63,6 +66,9 @@ export type EditorHandle = {
   captions: () => Caption[];
   insertCrossRef: (id: string) => boolean;
   renumberReferences: () => void;
+  outline: () => { count: number; items: OutlineItem[]; active: number | null; paneOpen: boolean };
+  outlineJump: (ordinal: number) => boolean;
+  outlineTogglePane: () => void;
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -104,6 +110,48 @@ const STYLE_OPTIONS = [
   { label: "代码块", detail: "等宽 · 浅灰底", level: -2 },
 ];
 
+const RIBBON_TABS = ["开始", "插入", "布局", "引用", "审阅", "视图", "导出"] as const;
+type RibbonTab = (typeof RIBBON_TABS)[number];
+
+function RibbonGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="rb-group">
+      <div className="rb-group-body">{children}</div>
+      <span className="rb-group-label">{label}</span>
+    </div>
+  );
+}
+
+function RibbonButton({
+  icon,
+  label,
+  onClick,
+  active = false,
+  disabled = false,
+}: {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <button className={`rb-large${active ? " active" : ""}`} onClick={onClick} disabled={disabled} title={label}>
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function RibbonChoice({ label, onClick, active = false, disabled = false }: { label: string; onClick: () => void; active?: boolean; disabled?: boolean }) {
+  return (
+    <button className={`rb-choice${active ? " active" : ""}`} onClick={onClick} disabled={disabled}>
+      {label}
+    </button>
+  );
+}
+
+
 async function imageToDataUrl(file: File) {
   const raw = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -139,10 +187,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [chars, setChars] = useState(0);
   const [styleOpen, setStyleOpen] = useState(false);
   const [stylePanelOpen, setStylePanelOpen] = useState(false);
+  const [ribbonTab, setRibbonTab] = useState<RibbonTab>("开始");
   const [styleBook, setStyleBook] = useState<BlockStyle[]>(() => loadStyleBook());
   const [activeStyleId, setActiveStyleId] = useState<string | null>(null);
   const [pageOpen, setPageOpen] = useState(false);
-  const [docxOpen, setDocxOpen] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
@@ -150,6 +198,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
   const [tocNotice, setTocNotice] = useState("");
+  const [outlineOpen, setOutlineOpen] = useState(true);
+  const [activeOrdinal, setActiveOrdinal] = useState<number | null>(null);
   const tocSyncRef = useRef(0);
   const noticeTimer = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -267,6 +317,60 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       if (count === 1) items = (node.attrs.items ?? []) as TocItem[];
     });
     return { count, items };
+  };
+
+  const collectOutline = (): OutlineItem[] => {
+    if (!editor) return [];
+    const items: OutlineItem[] = [];
+    let ordinal = 0;
+    editor.state.doc.forEach((node) => {
+      if (node.type.name !== "heading") return;
+      items.push({
+        ordinal,
+        level: Number(node.attrs.level ?? 1),
+        text: node.textContent.trim() || "（空标题）",
+      });
+      ordinal += 1;
+    });
+    return items;
+  };
+
+  const resolveActive = () => {
+    if (!editor) return;
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    const headings = [...editor.view.dom.querySelectorAll("h1, h2, h3, h4, h5, h6")];
+    const threshold = scroll.getBoundingClientRect().top + 120;
+    let active: number | null = null;
+    headings.forEach((node, index) => {
+      if (node.getBoundingClientRect().top <= threshold) active = index;
+    });
+    setActiveOrdinal(active);
+  };
+
+  const jumpToHeading = (ordinal: number) => {
+    if (!editor) return false;
+    let headingPos: number | null = null;
+    let count = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name !== "heading") return;
+      if (count === ordinal) headingPos = pos;
+      count += 1;
+    });
+    if (headingPos === null) return false;
+    const selection = TextSelection.near(editor.state.doc.resolve((headingPos as number) + 1));
+    editor.view.dispatch(editor.state.tr.setSelection(selection));
+    editor.view.focus();
+    const scroll = scrollRef.current;
+    const headings = [...editor.view.dom.querySelectorAll("h1, h2, h3, h4, h5, h6")];
+    const target = headings[ordinal];
+    if (scroll && target) {
+      const scrollRect = scroll.getBoundingClientRect();
+      const headingTop = target.getBoundingClientRect().top - scrollRect.top + scroll.scrollTop;
+      scroll.scrollTop = Math.max(0, headingTop - 96);
+    }
+    setActiveOrdinal(ordinal);
+    return true;
   };
 
   const makeTocItems = (blockPages: number[], totalPages: number) => {
@@ -490,6 +594,23 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       syncTocNumbers();
       return currentToc().count > 0 ? "updated" : "none";
     },
+    setHeadingText: (ordinal, text) => {
+      if (!editor) return false;
+      let target: any = null;
+      let count = 0;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name !== "heading") return;
+        if (count === ordinal) target = { pos, node };
+        count += 1;
+      });
+      if (!target) return false;
+      const headingNode = editor.state.schema.nodes.heading.create(
+        { level: target.node.attrs.level } as any,
+        [editor.state.schema.text(text) as never],
+      );
+      editor.view.dispatch(editor.state.tr.replaceWith(target.pos, target.pos + target.node.nodeSize, headingNode));
+      return true;
+    },
     tocInfo: () => currentToc(),
     addComment,
     selectComment,
@@ -520,6 +641,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       props.onChange();
       setTick((value) => value + 1);
     },
+    outline: () => ({ count: collectOutline().length, items: collectOutline(), active: activeOrdinal, paneOpen: outlineOpen }),
+    outlineJump: (ordinal: number) => jumpToHeading(ordinal),
+    outlineTogglePane: () => setOutlineOpen((open) => !open),
   }));
 
   const repaginate = useCallback(() => {
@@ -528,6 +652,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     rafRef.current = requestAnimationFrame(() => {
       const result = paginate(editor, metrics);
       setPages(result.pages);
+      resolveActive();
     });
   }, [editor, metrics]);
 
@@ -599,23 +724,6 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   }, [styleOpen]);
 
   useEffect(() => {
-    if (!docxOpen) return;
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!target?.closest(".docx-switch")) setDocxOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDocxOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [docxOpen]);
-
-  useEffect(() => {
     if (!commentOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setCommentOpen(false);
@@ -671,7 +779,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         setFindOpen(true);
         setCommentOpen(false);
         setPageOpen(false);
-        setDocxOpen(false);
+        setReferenceOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -765,7 +873,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   };
 
   const footerText = (index: number) => {
-    const template = page.footer || "第 {page} 页 / 共 {pages} 页";
+    const mode = page.footerMode ?? "both";
+    if (mode === "none") return "";
+    const template = mode === "page" ? "{page}" : page.footer || "第 {page} 页 / 共 {pages} 页";
     return template.replace(/\{page\}/g, String(index + 1)).replace(/\{pages\}/g, String(pages));
   };
 
@@ -774,6 +884,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     if (!scroll) return;
     const page = Math.floor((scroll.scrollTop + metrics.pageHeight / 3) / stride) + 1;
     setCurrentPage(Math.min(pages, Math.max(1, page)));
+    resolveActive();
   };
 
   void tick;
@@ -783,6 +894,66 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const captionItems = editor ? listCaptions(editor) : [];
 
   const footerAlign = page.pageNumberAlign === "left" ? "flex-start" : page.pageNumberAlign === "right" ? "flex-end" : "center";
+  const outlineItems = collectOutline();
+  const headerForPage = (index: number) => {
+    if (page.headerFirst && index === 0) return page.firstHeader || page.header || title;
+    if (page.evenOdd && index % 2 === 1) return page.evenHeader || page.header || title;
+    return page.header || title;
+  };
+  const applyPaperSize = (name: string) => {
+    const preset = PAPER_PRESETS.find((item) => item.name === name);
+    if (!preset) return;
+    props.onPageChange({ ...page, paper: name, widthMm: preset.widthMm, heightMm: preset.heightMm });
+  };
+
+  const applyMargins = (kind: "normal" | "narrow" | "wide") => {
+    const values = kind === "narrow" ? [12, 12, 15, 15] : kind === "wide" ? [30, 30, 32, 32] : [20, 20, 25, 25];
+    props.onPageChange({
+      ...page,
+      marginTopMm: values[0],
+      marginBottomMm: values[1],
+      marginLeftMm: values[2],
+      marginRightMm: values[3],
+    });
+  };
+
+  const flipOrientation = () => {
+    props.onPageChange({ ...page, paper: "自定义", widthMm: page.heightMm, heightMm: page.widthMm });
+  };
+
+  const goPage = (target: number) => {
+    const total = pages;
+    const next = Math.max(1, Math.min(total, target));
+    const cards = scrollRef.current?.querySelectorAll<HTMLElement>(".page-card");
+    const card = cards?.[next - 1];
+    if (scrollRef.current && card) {
+      const top = card.getBoundingClientRect().top - scrollRef.current.getBoundingClientRect().top + scrollRef.current.scrollTop - 26;
+      scrollRef.current.scrollTo({ top, behavior: "smooth" });
+      setCurrentPage(next);
+    }
+  };
+
+  const openReferences = () => {
+    setReferenceOpen(true);
+    setCommentOpen(false);
+    setPageOpen(false);
+    setFindOpen(false);
+  };
+
+  const openCommentsPanel = () => {
+    setCommentOpen(true);
+    setPageOpen(false);
+    setFindOpen(false);
+    setReferenceOpen(false);
+  };
+
+  const openFinder = () => {
+    setFindOpen(true);
+    setCommentOpen(false);
+    setPageOpen(false);
+    setReferenceOpen(false);
+  };
+
   const headerTop = Math.max(14, metrics.marginY - 28);
   const footerTop = metrics.pageHeight - Math.max(22, metrics.marginBottom - 10);
   const horizontalTicks = Array.from({ length: Math.floor(page.widthMm / 10) + 1 }, (_, index) => index * 10);
@@ -790,7 +961,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
 
   return (
     <div className={`doc-shell${referenceOpen ? " reference-open" : ""}`} data-phase="editor">
-      <header className="doc-bar">
+      <header className="doc-header">
+        <div className="doc-bar">
         <div className="doc-left">
           <button className="icon-btn back" onClick={props.onBack} title="返回欢迎页">
             <Icon name="arrow-left" />
@@ -888,60 +1060,17 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             ) : null}
           </div>
           <span className="tool-sep" />
-          <button className="icon-btn" onClick={handleToc} title="插入或更新目录">
-            <Icon name="toc" />
-          </button>
           <button
             className={`icon-btn${findOpen ? " active" : ""}`}
             onClick={() => {
               setFindOpen((open) => !open);
               setCommentOpen(false);
               setPageOpen(false);
-              setDocxOpen(false);
+              setReferenceOpen(false);
             }}
             title="查找替换 Ctrl+F"
           >
             <Icon name="search" />
-          </button>
-          <button
-            className={`icon-btn${pageOpen ? " active" : ""}`}
-            onClick={() => {
-              setPageOpen((open) => !open);
-              setCommentOpen(false);
-              setDocxOpen(false);
-              setFindOpen(false);
-            }}
-            title="页面设置"
-          >
-            <Icon name="page" />
-          </button>
-          <button
-            className={`icon-btn comment-btn${commentOpen ? " active" : ""}`}
-            onClick={() => {
-              setCommentOpen((open) => !open);
-              setPageOpen(false);
-              setDocxOpen(false);
-              setFindOpen(false);
-              setReferenceOpen(false);
-            }}
-            title="批注"
-          >
-            <Icon name="comment" />
-            {openComments > 0 ? <span className="comment-count">{openComments}</span> : null}
-          </button>
-          <button
-            className={`icon-btn${referenceOpen ? " active" : ""}`}
-            onClick={() => {
-              setReferenceOpen((open) => !open);
-              setCommentOpen(false);
-              setPageOpen(false);
-              setDocxOpen(false);
-              setFindOpen(false);
-            }}
-            title="脚注与题注"
-          >
-            <Icon name="footnote" />
-            {footnoteItems.length > 0 ? <span className="comment-count">{footnoteItems.length}</span> : null}
           </button>
         </div>
 
@@ -954,80 +1083,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             <Icon name={props.dark ? "sun" : "moon"} />
           </button>
           <span className="word-chip">{words} 字</span>
-          <div className="docx-switch">
-            <button
-              className={`icon-btn${docxOpen ? " active" : ""}`}
-              onClick={() => {
-                setDocxOpen((open) => !open);
-                setCommentOpen(false);
-                setPageOpen(false);
-                setFindOpen(false);
-              }}
-              title="导出 / 打印"
-            >
-              <Icon name="file" />
-            </button>
-            {docxOpen ? (
-              <div className="docx-menu export-menu" role="menu">
-                <span className="menu-label">Word</span>
-                <button
-                  onClick={() => {
-                    setDocxOpen(false);
-                    props.onImportDocx();
-                  }}
-                >
-                  <strong>导入 docx</strong>
-                  <small>替换当前文档，打开降级清单</small>
-                </button>
-                <button
-                  onClick={() => {
-                    setDocxOpen(false);
-                    props.onExportDocx();
-                  }}
-                >
-                  <strong>导出 docx</strong>
-                  <small>样式 / 表格 / 图片 / 页眉页脚</small>
-                </button>
-                <span className="menu-label">发布与打印</span>
-                <button
-                  onClick={() => {
-                    setDocxOpen(false);
-                    props.onExportPdf();
-                  }}
-                >
-                  <strong>导出 PDF</strong>
-                  <small>按纸面分页，含页眉页脚</small>
-                </button>
-                <button
-                  onClick={() => {
-                    setDocxOpen(false);
-                    props.onExportHtml();
-                  }}
-                >
-                  <strong>导出 HTML</strong>
-                  <small>单文件，样式与分页保留</small>
-                </button>
-                <button
-                  onClick={() => {
-                    setDocxOpen(false);
-                    props.onExportMarkdown();
-                  }}
-                >
-                  <strong>导出 Markdown</strong>
-                  <small>纯文本结构，页面信息丢失</small>
-                </button>
-                <button
-                  onClick={() => {
-                    setDocxOpen(false);
-                    props.onPrint();
-                  }}
-                >
-                  <strong>打印</strong>
-                  <small>调用系统打印，按纸面分页</small>
-                </button>
-              </div>
-            ) : null}
-          </div>
+          <button className={`icon-btn${ribbonTab === "导出" ? " active" : ""}`} onClick={() => setRibbonTab("导出")} title="导出与打印">
+            <Icon name="file" />
+          </button>
           <button className="icon-btn" onClick={props.onOpen} title="打开文档 Ctrl+O">
             <Icon name="folder" />
           </button>
@@ -1036,9 +1094,172 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             <span>保存</span>
           </button>
         </div>
+        </div>
+
+        <nav className="doc-tabs" role="tablist" aria-label="功能区页签">
+          {RIBBON_TABS.map((tab) => (
+            <button
+              key={tab}
+              role="tab"
+              aria-selected={ribbonTab === tab}
+              className={ribbonTab === tab ? "active" : ""}
+              onClick={() => setRibbonTab(tab)}
+            >
+              {tab}
+            </button>
+          ))}
+        </nav>
+
+        <div className={`doc-ribbon${ribbonTab === "开始" ? " is-home" : ""}`}>
+          {ribbonTab === "开始" ? (
+            <div className="home-ribbon">
+              <FormatBar editor={editor} revision={tick} onImage={() => fileRef.current?.click()} />
+              <RibbonGroup label="段落">
+                <RibbonButton icon={<Icon name="list" />} label="项目符号" onClick={() => editor?.chain().focus().toggleBulletList().run()} />
+                <RibbonButton icon={<Icon name="ordered" />} label="编号" onClick={() => editor?.chain().focus().toggleOrderedList().run()} />
+                <RibbonButton icon={<Icon name="quote" />} label="引用" onClick={() => editor?.chain().focus().toggleBlockquote().run()} />
+              </RibbonGroup>
+              <RibbonGroup label="样式">
+                {STYLE_OPTIONS.slice(0, 3).map((style) => (
+                  <RibbonChoice key={style.label} label={style.label} onClick={() => changeStyle(style.level)} />
+                ))}
+              </RibbonGroup>
+              <RibbonGroup label="文档部件">
+                <RibbonButton icon={<Icon name="toc" />} label="目录" onClick={handleToc} />
+              </RibbonGroup>
+              <RibbonGroup label="审阅">
+                <RibbonButton icon={<Icon name="comment" />} label="批注" onClick={openCommentsPanel} active={commentOpen} />
+                <RibbonButton icon={<Icon name="search" />} label="查找替换" onClick={openFinder} active={findOpen} />
+              </RibbonGroup>
+            </div>
+          ) : null}
+
+          {ribbonTab === "插入" ? (
+            <>
+              <RibbonGroup label="页面元素">
+                <RibbonButton icon={<Icon name="toc" />} label="目录" onClick={handleToc} />
+                <RibbonButton icon={<Icon name="image" />} label="图片" onClick={() => fileRef.current?.click()} />
+                <RibbonButton icon={<Icon name="table" />} label="表格" onClick={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
+              </RibbonGroup>
+              <RibbonGroup label="引用">
+                <RibbonButton icon={<Icon name="footnote" />} label="脚注" onClick={openReferences} />
+                <RibbonButton icon={<Icon name="caption" />} label="题注" onClick={openReferences} />
+                <RibbonButton icon={<Icon name="link" />} label="交叉引用" onClick={openReferences} />
+              </RibbonGroup>
+              <RibbonGroup label="编辑">
+                <RibbonButton icon={<Icon name="search" />} label="查找替换" onClick={openFinder} active={findOpen} />
+              </RibbonGroup>
+            </>
+          ) : null}
+
+          {ribbonTab === "布局" ? (
+            <>
+              <RibbonGroup label="纸张">
+                {PAPER_PRESETS.map((preset) => (
+                  <RibbonChoice key={preset.name} label={preset.name} onClick={() => applyPaperSize(preset.name)} active={page.paper === preset.name} />
+                ))}
+              </RibbonGroup>
+              <RibbonGroup label="方向">
+                <RibbonChoice label="纵向" onClick={() => { if (page.widthMm > page.heightMm) flipOrientation(); }} active={page.widthMm <= page.heightMm} />
+                <RibbonChoice label="横向" onClick={() => { if (page.widthMm < page.heightMm) flipOrientation(); }} active={page.widthMm > page.heightMm} />
+              </RibbonGroup>
+              <RibbonGroup label="页边距">
+                <RibbonChoice label="常规" onClick={() => applyMargins("normal")} active={page.marginTopMm === 20 && page.marginLeftMm === 25} />
+                <RibbonChoice label="窄" onClick={() => applyMargins("narrow")} active={page.marginTopMm === 12 && page.marginLeftMm === 15} />
+                <RibbonChoice label="宽" onClick={() => applyMargins("wide")} active={page.marginTopMm === 30 && page.marginLeftMm === 32} />
+              </RibbonGroup>
+              <RibbonGroup label="页面元素">
+                <RibbonButton icon={<Icon name="page" />} label="页面设置" onClick={() => setPageOpen(true)} active={pageOpen} />
+                <RibbonButton icon={<Icon name="toc" />} label="页眉页脚" onClick={() => setPageOpen(true)} active={pageOpen} />
+                <RibbonButton icon={<Icon name="pen" />} label="标尺" onClick={() => props.onPageChange({ ...page, showRuler: !page.showRuler })} active={page.showRuler !== false} />
+                <RibbonButton icon={<Icon name="file" />} label="页码" onClick={() => props.onPageChange({ ...page, footerMode: page.footerMode === "none" ? "both" : "none", showPageNumber: page.footerMode !== "none" })} active={page.footerMode !== "none"} />
+              </RibbonGroup>
+            </>
+          ) : null}
+
+          {ribbonTab === "引用" ? (
+            <>
+              <RibbonGroup label="目录">
+                <RibbonButton icon={<Icon name="toc" />} label="插入目录" onClick={handleToc} disabled={outlineItems.length === 0} />
+                <RibbonButton icon={<Icon name="toc" />} label="更新目录" onClick={handleToc} disabled={outlineItems.length === 0} />
+              </RibbonGroup>
+              <RibbonGroup label="注释">
+                <RibbonButton icon={<Icon name="footnote" />} label="脚注与题注" onClick={openReferences} active={referenceOpen} />
+                <RibbonButton icon={<Icon name="link" />} label="交叉引用" onClick={openReferences} />
+                <RibbonButton icon={<Icon name="comment" />} label="批注" onClick={openCommentsPanel} active={commentOpen} />
+              </RibbonGroup>
+              <RibbonGroup label="样式">
+                <RibbonButton icon={<Icon name="pen" />} label="样式管理" onClick={() => setStylePanelOpen(true)} active={stylePanelOpen} />
+              </RibbonGroup>
+            </>
+          ) : null}
+
+          {ribbonTab === "审阅" ? (
+            <>
+              <RibbonGroup label="校对">
+                <RibbonButton icon={<Icon name="search" />} label="查找替换" onClick={openFinder} active={findOpen} />
+              </RibbonGroup>
+              <RibbonGroup label="批注">
+                <RibbonButton icon={<Icon name="comment" />} label="批注面板" onClick={openCommentsPanel} active={commentOpen} />
+                <div className="rb-stats">
+                  <span>未解决 <b>{openComments}</b></span>
+                  <span>已解决 <b>{props.comments.length - openComments}</b></span>
+                </div>
+              </RibbonGroup>
+              <RibbonGroup label="文档统计">
+                <div className="rb-stats wide">
+                  <span>页 <b>{pages}</b></span>
+                  <span>字 <b>{words}</b></span>
+                  <span>字符 <b>{chars}</b></span>
+                  <span>批注 <b>{props.comments.length}</b></span>
+                </div>
+              </RibbonGroup>
+            </>
+          ) : null}
+
+          {ribbonTab === "视图" ? (
+            <>
+              <RibbonGroup label="页面导航">
+                <div className="rb-nav">
+                  <RibbonChoice label="首页" onClick={() => goPage(1)} disabled={currentPage <= 1} />
+                  <RibbonChoice label="上一页" onClick={() => goPage(currentPage - 1)} disabled={currentPage <= 1} />
+                  <RibbonChoice label="下一页" onClick={() => goPage(currentPage + 1)} disabled={currentPage >= pages} />
+                  <RibbonChoice label="末页" onClick={() => goPage(pages)} disabled={currentPage >= pages} />
+                </div>
+              </RibbonGroup>
+              <RibbonGroup label="显示">
+                <RibbonChoice label="导航窗格" active={outlineOpen} onClick={() => setOutlineOpen((open) => !open)} />
+                <RibbonButton icon={<Icon name="pen" />} label="标尺" onClick={() => props.onPageChange({ ...page, showRuler: !page.showRuler })} active={page.showRuler !== false} />
+                <RibbonButton icon={<Icon name="file" />} label="页码" onClick={() => props.onPageChange({ ...page, footerMode: page.footerMode === "none" ? "both" : "none", showPageNumber: page.footerMode !== "none" })} active={page.footerMode !== "none"} />
+                <RibbonButton icon={<Icon name={props.dark ? "sun" : "moon"} />} label={props.dark ? "浅色" : "深色"} onClick={props.onToggleTheme} active={props.dark} />
+              </RibbonGroup>
+              <RibbonGroup label="回到">
+                <RibbonChoice label="回到顶部" onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })} />
+                <RibbonChoice label={`第 ${currentPage} / ${pages} 页`} onClick={() => goPage(currentPage)} />
+              </RibbonGroup>
+            </>
+          ) : null}
+
+          {ribbonTab === "导出" ? (
+            <>
+              <RibbonGroup label="Word">
+                <RibbonButton icon={<Icon name="folder" />} label="导入 docx" onClick={props.onImportDocx} />
+                <RibbonButton icon={<Icon name="save" />} label="保存 docx" onClick={props.onSave} />
+                <RibbonButton icon={<Icon name="file" />} label="导出副本" onClick={props.onExportDocx} />
+              </RibbonGroup>
+              <RibbonGroup label="发布">
+                <RibbonButton icon={<Icon name="file" />} label="导出 PDF" onClick={props.onExportPdf} />
+                <RibbonButton icon={<Icon name="code" />} label="导出 HTML" onClick={props.onExportHtml} />
+                <RibbonButton icon={<Icon name="code" />} label="导出 MD" onClick={props.onExportMarkdown} />
+              </RibbonGroup>
+              <RibbonGroup label="打印">
+                <RibbonButton icon={<Icon name="printer" />} label="打印" onClick={props.onPrint} />
+              </RibbonGroup>
+            </>
+          ) : null}
+        </div>
       </header>
 
-      <FormatBar editor={editor} revision={tick} onImage={() => fileRef.current?.click()} />
       <input
         ref={fileRef}
         className="hidden-file"
@@ -1051,6 +1272,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         }}
       />
 
+      <div className={`doc-body${outlineOpen ? " outline-open" : ""}`}>
+      {outlineOpen ? (
+        <OutlinePane items={outlineItems} active={activeOrdinal} onJump={jumpToHeading} onClose={() => setOutlineOpen(false)} />
+      ) : null}
       <main className="paper-scroll" ref={scrollRef} onScroll={handleScroll}>
         <div
           className="paper-canvas"
@@ -1092,10 +1317,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 </div>
               ) : null}
               <div className="page-header" style={{ top: index * stride + headerTop, width: metrics.pageWidth }}>
-                <span>{page.header || title}</span>
+                <span>{headerForPage(index)}</span>
                 <span className="page-header-mark">PENNA</span>
               </div>
-              {page.showPageNumber !== false ? (
+              {page.showPageNumber !== false && footerText(index) !== "" ? (
                 <div
                   className="page-footer"
                   style={{ top: index * stride + footerTop, width: metrics.pageWidth, justifyContent: footerAlign }}
@@ -1116,6 +1341,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           </div>
         </div>
       </main>
+      </div>
 
       {stylePanelOpen ? (
         <StylePanel

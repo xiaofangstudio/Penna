@@ -1,0 +1,13 @@
+INIT OK · Penna 文字处理 · 1.3.0
+TOOLS OK · penna_comments_list / penna_docx_export / penna_docx_import / penna_info / penna_outline / penna_read_text / penna_validate_package / penna_word_count
+penna_info OK · M1-E2E · 1204 字 / 1420 字符 / 45 段 · 页眉规则已返回
+penna_outline OK · 4 个标题 · H1 M1 能写：富文本、表格与图片 / H4 第一段：正文样式与颜色测试。选中这一段，换成标题或换一种颜色。 / H4 四、块级样式 / H5 五、字符样式
+penna_read_text OK · 1549 字符 · 完整读取
+penna_read_text LIMIT OK · 200 字符截断 · truncated=true
+penna_word_count OK · 1204 字 / 1420 字符
+penna_validate_package OK · M1-E2E · issues=0
+penna_comments_list OK · 2 条 · 待处理 1 · 回复 1
+penna_docx_import OK · M3-M1-export · 1555 字符 · warnings=0
+penna_docx_export OK · 11817 B · warnings=4
+BAD PATH OK · 相对路径被拒绝
+UNKNOWN TOOL OK · isError=true

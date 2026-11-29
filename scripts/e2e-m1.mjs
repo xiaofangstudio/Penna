@@ -7,7 +7,7 @@ import sharp from "sharp";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.2.0");
-const cdp = process.env.PENNA_CDP || "9446";
+const cdp = process.env.PENNA_CDP || "9462";
 const savePath = path.join(out, "M1-E2E.docx").replaceAll("\\", "/");
 const sampleImage = path.join(out, "sample-image.png");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

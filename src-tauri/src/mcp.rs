@@ -117,6 +117,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "penna_word_count" => word_count(arguments),
         "penna_validate_package" => validate(arguments),
         "penna_comments_list" => comments_list(arguments),
+        "penna_outline" => outline(arguments),
         "penna_docx_import" => docx_import(arguments),
         "penna_docx_export" => docx_export(arguments),
         _ => Err(format!("未知工具：{name}")),
@@ -144,6 +145,17 @@ fn info(arguments: &Value) -> Result<Value, String> {
     let unresolved = threads
         .map(|items| items.iter().filter(|item| item.get("resolved").and_then(Value::as_bool) != Some(true)).count())
         .unwrap_or(0);
+    let headers = package.page.as_ref().map(|page| {
+        json!({
+            "header": page.get("header").and_then(Value::as_str).unwrap_or(""),
+            "footer": page.get("footer").and_then(Value::as_str).unwrap_or(""),
+            "footerMode": page.get("footerMode").and_then(Value::as_str).unwrap_or("both"),
+            "headerFirst": page.get("headerFirst").and_then(Value::as_bool).unwrap_or(false),
+            "firstHeader": page.get("firstHeader").and_then(Value::as_str).unwrap_or(""),
+            "evenOdd": page.get("evenOdd").and_then(Value::as_bool).unwrap_or(false),
+            "evenHeader": page.get("evenHeader").and_then(Value::as_str).unwrap_or(""),
+        })
+    });
     Ok(json!({
         "path": package.path.to_string_lossy(),
         "title": package.title,
@@ -151,8 +163,11 @@ fn info(arguments: &Value) -> Result<Value, String> {
         "words": words,
         "chars": chars,
         "paragraphs": count_nodes(&package.document, "paragraph"),
+        "headings": count_nodes(&package.document, "heading"),
+        "tocItems": count_toc_items(&package.document),
         "comments": total_comments,
         "unresolvedComments": unresolved,
+        "headers": headers,
     }))
 }
 
@@ -235,6 +250,65 @@ fn comments_list(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+fn outline(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let items = collect_outline(&package.document);
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "count": items.len(),
+        "items": items,
+    }))
+}
+
+fn collect_outline(value: &Value) -> Vec<Value> {
+    let mut items: Vec<Value> = Vec::new();
+    walk_outline(value, &mut items);
+    items
+}
+
+fn walk_outline(value: &Value, items: &mut Vec<Value>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("heading") {
+                let level = map
+                    .get("attrs")
+                    .and_then(|attrs| attrs.get("level"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1);
+                let text = heading_text(map).trim().to_string();
+                items.push(json!({ "ordinal": items.len(), "level": level, "text": text }));
+            }
+            if let Some(children) = map.get("content").and_then(Value::as_array) {
+                for child in children {
+                    walk_outline(child, items);
+                }
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                walk_outline(entry, items);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn heading_text(map: &serde_json::Map<String, Value>) -> String {
+    let mut text = String::new();
+    if let Some(children) = map.get("content").and_then(Value::as_array) {
+        for child in children {
+            if child.get("type").and_then(Value::as_str) == Some("text") {
+                if let Some(content) = child.get("text").and_then(Value::as_str) {
+                    text.push_str(content);
+                }
+            } else if let Some(inner) = child.as_object() {
+                text.push_str(&heading_text(inner));
+            }
+        }
+    }
+    text
+}
+
 fn docx_import(arguments: &Value) -> Result<Value, String> {
     let path = path_argument(arguments)?;
     let payload = crate::docx::import_docx(&path)?;
@@ -296,6 +370,33 @@ fn count_nodes(value: &Value, kind: &str) -> usize {
     }
 }
 
+fn count_toc_items(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => {
+            let own = map
+                .get("type")
+                .and_then(Value::as_str)
+                .filter(|kind| *kind == "docToc")
+                .map(|_| {
+                    map.get("attrs")
+                        .and_then(|attrs| attrs.get("items"))
+                        .and_then(Value::as_array)
+                        .map(Vec::len)
+                        .unwrap_or(0)
+                })
+                .unwrap_or(0);
+            let children = map
+                .get("content")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().map(|item| count_toc_items(item)).sum::<usize>())
+                .unwrap_or(0);
+            own + children
+        }
+        Value::Array(items) => items.iter().map(|item| count_toc_items(item)).sum(),
+        _ => 0,
+    }
+}
+
 fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
@@ -340,6 +441,15 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "penna_comments_list",
             "description": "读取文档的批注线程：引用文字、批注正文、解决状态、时间与回复；只读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_outline",
+            "description": "读取文档标题大纲树：按正文顺序返回标题级别与文字；只读。",
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },

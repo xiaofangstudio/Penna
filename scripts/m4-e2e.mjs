@@ -4,7 +4,7 @@ import puppeteer from "puppeteer-core";
 
 const root = process.cwd();
 const out = process.env.PENNA_REVIEW_DIR || path.join(root, "review-0.5.0");
-const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9449";
+const cdp = process.env.PENNA_CDP || "http://127.0.0.1:9462";
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const source = path.join(root, "review-0.2.0", "release", "M1-E2E.penna");
@@ -34,7 +34,12 @@ await sleep(300);
 const openPanel = async () => {
   if (await page.$(".comment-panel")) return;
   await page.evaluate(() => {
-    const button = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "批注");
+    const tab = [...document.querySelectorAll(".doc-tabs button")].find((item) => item.textContent?.trim() === "审阅");
+    if (tab instanceof HTMLElement) tab.click();
+  });
+  await sleep(150);
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll(".rb-large")].find((item) => item.title === "批注面板" || item.title === "批注");
     if (button instanceof HTMLElement) button.click();
   });
   await page.waitForSelector(".comment-panel", { timeout: 5000 });
@@ -185,14 +190,14 @@ await page.evaluate(() => {
   };
 });
 await page.evaluate(() => {
-  const switcher = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出 / 打印");
+  const switcher = [...document.querySelectorAll(".icon-btn")].find((item) => item.title === "导出与打印");
   switcher.click();
 });
-await page.waitForSelector(".export-menu", { timeout: 3000 });
+await page.waitForSelector(".doc-ribbon .rb-large", { timeout: 3000 });
 await sleep(260);
 await page.screenshot({ path: path.join(out, "945-print-menu.png") });
 await page.evaluate(() => {
-  const item = [...document.querySelectorAll(".export-menu button")].find((button) => button.textContent.includes("打印"));
+  const item = [...document.querySelectorAll(".rb-large")].find((button) => button.title === "打印");
   item.click();
 });
 await page.waitForFunction(() => window.__pennaPrintCalled === true, { timeout: 5000 });

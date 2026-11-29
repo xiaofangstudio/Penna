@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import {
   A4_PAGE,
+  FOOTER_TEMPLATE,
   PAPER_PRESETS,
   pageMetrics,
+  type FooterMode,
   type PageNumberAlign,
   type PageSettings,
 } from "../lib/model";
@@ -13,10 +15,10 @@ type Props = {
   onClose: () => void;
 };
 
-const NUMBER_TEMPLATES = [
-  { label: "第 X 页 / 共 Y 页", value: "第 {page} 页 / 共 {pages} 页" },
-  { label: "X / Y", value: "{page} / {pages}" },
-  { label: "仅页码 X", value: "{page}" },
+const FOOTER_MODES: { label: string; value: FooterMode }[] = [
+  { label: "第 X 页 / 共 Y 页", value: "both" },
+  { label: "仅页码", value: "page" },
+  { label: "关闭", value: "none" },
 ];
 
 function clamp(value: number, min: number, max: number) {
@@ -32,7 +34,11 @@ export function PagePanel({ page, onApply, onClose }: Props) {
   const [marginLeft, setMarginLeft] = useState(page.marginLeftMm);
   const [marginRight, setMarginRight] = useState(page.marginRightMm);
   const [header, setHeader] = useState(page.header);
-  const [footer, setFooter] = useState(page.footer);
+  const [footerMode, setFooterMode] = useState<FooterMode>(page.footerMode ?? "both");
+  const [headerFirst, setHeaderFirst] = useState(page.headerFirst ?? false);
+  const [firstHeader, setFirstHeader] = useState(page.firstHeader ?? "");
+  const [evenOdd, setEvenOdd] = useState(page.evenOdd ?? false);
+  const [evenHeader, setEvenHeader] = useState(page.evenHeader ?? "");
   const [pageNumberAlign, setPageNumberAlign] = useState<PageNumberAlign>(page.pageNumberAlign ?? "center");
   const [showPageNumber, setShowPageNumber] = useState(page.showPageNumber !== false);
   const [showRuler, setShowRuler] = useState(page.showRuler !== false);
@@ -92,9 +98,14 @@ export function PagePanel({ page, onApply, onClose }: Props) {
       marginLeftMm: left,
       marginRightMm: right,
       header: header.trim(),
-      footer: footer.trim() || "第 {page} 页 / 共 {pages} 页",
+      footer: FOOTER_TEMPLATE[footerMode],
+      footerMode,
+      headerFirst,
+      firstHeader: headerFirst ? firstHeader.trim() : "",
+      evenOdd,
+      evenHeader: evenOdd ? evenHeader.trim() : "",
       pageNumberAlign,
-      showPageNumber,
+      showPageNumber: footerMode !== "none",
       showRuler,
     });
   };
@@ -143,14 +154,31 @@ export function PagePanel({ page, onApply, onClose }: Props) {
       </div>
 
       <div className="page-panel-section">
-        <span className="page-panel-label">页眉页脚</span>
-        <label className="text-line"><span>页眉</span><input value={header} onChange={(event) => setHeader(event.target.value)} placeholder="留空则显示文档标题" /></label>
-        <label className="text-line"><span>页脚</span><input value={footer} onChange={(event) => setFooter(event.target.value)} placeholder="{page} / {pages}" /></label>
-        <div className="template-row">
-          {NUMBER_TEMPLATES.map((item) => (
-            <button key={item.value} className={footer === item.value ? "active" : ""} onClick={() => setFooter(item.value)} title={item.value}>{item.label}</button>
+        <span className="page-panel-label">页眉页脚 <em>应用到全部页</em></span>
+        <label className="text-line"><span>页眉</span><input value={header} onChange={(event) => setHeader(event.target.value)} placeholder="留空则显示标题" /></label>
+        <div className="mode-row" role="group" aria-label="页脚页码模式">
+          {FOOTER_MODES.map((item) => (
+            <button key={item.value} className={footerMode === item.value ? "active" : ""} onClick={() => setFooterMode(item.value)} title={item.label}>{item.label}</button>
           ))}
         </div>
+        <label className="rule-line">
+          <span className="rule-check"><input type="checkbox" checked={headerFirst} onChange={(event) => setHeaderFirst(event.target.checked)} /><span>首页不同</span></span>
+          <input
+            value={firstHeader}
+            disabled={!headerFirst}
+            onChange={(event) => setFirstHeader(event.target.value)}
+            placeholder={headerFirst ? "首页单独显示的页眉" : "勾选后可编辑"}
+          />
+        </label>
+        <label className="rule-line">
+          <span className="rule-check"><input type="checkbox" checked={evenOdd} onChange={(event) => setEvenOdd(event.target.checked)} /><span>奇偶页不同</span></span>
+          <input
+            value={evenHeader}
+            disabled={!evenOdd}
+            onChange={(event) => setEvenHeader(event.target.value)}
+            placeholder={evenOdd ? "偶数页单独显示的页眉" : "勾选后可编辑"}
+          />
+        </label>
       </div>
 
       <div className="page-panel-section">
@@ -178,6 +206,11 @@ export function PagePanel({ page, onApply, onClose }: Props) {
           setMarginBottom(A4_PAGE.marginBottomMm);
           setMarginLeft(A4_PAGE.marginLeftMm);
           setMarginRight(A4_PAGE.marginRightMm);
+          setFooterMode("both");
+          setHeaderFirst(false);
+          setFirstHeader("");
+          setEvenOdd(false);
+          setEvenHeader("");
           setCustomSize(false);
           setError("");
         }}>A4 默认</button>

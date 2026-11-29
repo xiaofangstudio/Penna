@@ -1,6 +1,6 @@
 # Penna 构建与验收
 
-> Papyra 办公套件之三 · 文字处理 · 版本 `0.4.0`（M0 + M1 + M2 + M3）· 2026-11-26
+> Papyra 办公套件之三 · 文字处理 · 版本 `1.4.0`（页脚真实 PAGE/NUMPAGES 域 + 目录更新）· 2026-11-29
 
 ## 一 环境
 
@@ -45,6 +45,9 @@ node scripts/e2e-m0.mjs
 # M3 docx 导入导出端到端
 node scripts/m3-e2e.mjs
 
+# 1.4.0 页脚真实域 + 目录更新端到端（CDP 9462）
+node scripts/e2e-1.4.mjs
+
 # MCP stdio
 node scripts/mcp-smoke.mjs
 ````
@@ -55,26 +58,26 @@ node scripts/mcp-smoke.mjs
 # 1. 构建
 npm run tauri build
 
-# 2. 用隔离 WebView 数据目录启动 release，并开 CDP 9445
-$env:WEBVIEW2_USER_DATA_FOLDER='D:\20533\deskbox\fangwork\Papyra\Penna\review-0.1.0\webview-release'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9445'
+# 2. 用隔离 WebView 数据目录启动 release，并开 CDP 9462（9445–9450 被 Soroban 占用）
+$env:WEBVIEW2_USER_DATA_FOLDER='D:\20533\deskbox\fangwork\Papyra\Penna\review-1.4\webview-release'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9462'
 Start-Process 'D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\penna.exe' `
   -WorkingDirectory 'D:\20533\deskbox\fangwork\Papyra\Penna'
 
 # 3. 对着 release 跑
-$env:PENNA_CDP='9445'
-$env:PENNA_REVIEW_DIR='D:\20533\deskbox\fangwork\Papyra\Penna\review-0.1.0'
+$env:PENNA_CDP='9462'
+$env:PENNA_REVIEW_DIR='D:\20533\deskbox\fangwork\Papyra\Penna\review-1.4'
 $env:PENNA_E2E_LOG='m0-e2e-release.txt'
 node scripts\e2e-m0.mjs
 
 # 4. release MCP
 $env:PENNA_EXE='...\src-tauri\target\release\penna.exe'
-$env:PENNA_REVIEW_DIR='...\review-0.1.0'
-$env:PENNA_SAMPLE='...\review-0.1.0\M0-E2E.penna'
+$env:PENNA_REVIEW_DIR='...\review-1.4'
+$env:PENNA_SAMPLE='...\review-0.5.0\regression\M1-E2E.penna'
 node scripts\mcp-smoke.mjs
 ````
 
-dev 窗口用同样方式开 CDP `9446`，数据目录写 `review-m0\webview-dev`，避免和日常 Penna 数据混在一起。
+headless Edge 用 CDP `9463`，数据目录写 `review-1.4\edge-headless`，避免和日常 Penna 数据混在一起。
 
 ## 四 结构
 
@@ -175,8 +178,8 @@ Web：168 modules，主 JS 563.74 kB、CSS 27.39 kB；Tauri release 3m 56s，exe
 
 ````powershell
 npm run dev   # 留一个终端
-$env:WEBVIEW2_USER_DATA_FOLDER='...\review-0.2.0\webview-dev'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9446'
+$env:WEBVIEW2_USER_DATA_FOLDER='...\review-1.4\webview-debug'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9463'
 Start-Process '...\src-tauri\target\debug\penna.exe' -WorkingDirectory '...\Penna'
 ````
 
@@ -508,6 +511,78 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 | `Penna-1.0.0-portable-win64.zip` | 1,862,782 B | `248B93C2711AE2A87DAA48E0FF0324C3D7F18BCA6CD0C0521C9B138B2F117337` |
 
 *小方工作室 · Penna · 构建与验收 · 1.0.0 · 2026-11-28*
+
+## 十二 1.3.0 导航窗格与页眉规则构建验收（1.3.0）
+
+### 12.1 版本与构建
+
+- 版本同步：`package.json`、`package-lock.json`（根与 packages[""]）、`src-tauri/Cargo.toml`、`Cargo.lock` 的 `name = "penna"`、`tauri.conf.json` 全部从 `1.2.0` 改为 `1.3.0`；欢迎页版本号随 `package.json` 自动更新；MCP `serverInfo.version` 随 `CARGO_PKG_VERSION` 自动变为 1.3.0。
+- 构建前关闭正在运行的 `penna.exe`，`$env:CARGO_BUILD_JOBS=2`，避免与其它三件软件的 Rust 构建争抢。
+- 本轮 CDP 端口 9462（9445–9450 被 Soroban 占用）；回归旧脚本时显式传 `PENNA_CDP=9462` 或 9463。
+
+### 12.2 功能边界与 MCP 说明
+
+- 导航大纲树与当前章节由前端 `__penna.editor.outline()` 暴露给端到端脚本；MCP 侧新增 `penna_outline` 从落盘文档读取标题大纲树，`penna_info` 返回页眉规则与文本。
+- **当前章节高亮（active ordinal）是纯交互态**：它只反映视口当前位置，不写入文档、不随 `.docx` 落盘，因此 MCP 不提供该字段；标题树、页眉文本与规则均为落盘态，已接入 MCP 读取。
+- 页眉规则：「首页不同」写 `sectPr` 的 `<w:titlePg/>` 与 `headerReference type="first"`（`word/header2.xml`）；「奇偶页不同」写 `word/settings.xml` 的 `<w:evenAndOddHeaders/>` 与 `headerReference type="even"`（`word/header3.xml`）；默认页眉为 `word/header1.xml`。
+
+### 12.3 验收命令与结果
+
+- `npm run build`：185 modules，CSS 68.33 kB（gzip 13.58 kB），JS index 646.31 kB（gzip 205.17 kB）；`tsc` 0 错误。
+- `node scripts/e2e-1.3.mjs`：34 PASS / 0 FAIL，覆盖大纲节点数量与层级、折叠 / 展开可见节点数、点击定位滚动位置与当前高亮、编辑后 1.5s 内出树、清空标题空状态、页眉导出解压校验 `word/header*.xml` 与 `sectPr`（`titlePg`）、`settings.xml`（`evenAndOddHeaders`）、再导入回读页眉文本与规则。
+- 回归：`e2e-m0 / e2e-m1 / m2-e2e / m3-e2e / m4-e2e / m5-e2e / m6-e2e / m7-style-e2e / e2e-1.0 / e2e-1.2 / e2e-image-transform / mcp-smoke` 全 0 FAIL。
+- 原生 Word COM 重开 `review-1.3/1.3-headers.docx`：`DifferentFirstPageHeaderFooter = -1`、`OddAndEvenPagesHeaderFooter = -1`，默认 / 首页 / 偶数页页眉文本读回一致。
+
+### 12.4 产物
+
+- `Penna_1.3.0_x64-setup.exe`、`Penna-1.3.0-portable-win64.zip`、`release-1.3.0.sha256`、`release-notes-penna-1.3.0.md`；发布件复制一份到套件根目录。安装包静默安装到 `review-1.3\install-smoke`，退出码 0，文件版本 1.3.0；便携包解压 exe 哈希与发布件一致；卸载退出码 0，目录删除，HKCU 无残留。
+
+### 12.5 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,267,520 B | `E596D41253157448D3C1ECB6ECC5F5D831EA06B94F4CA04AF688728A61A2A37E` |
+| `Penna_1.3.0_x64-setup.exe` | 1,557,833 B | `D1CB902CDE84A65037EC5BE64849F99EBA412070067228A48F679AD122D346CF` |
+| `Penna-1.3.0-portable-win64.zip` | 1,872,419 B | `2977868F5EF395BE4EE63949702A5A134CF16BFB1767D0CFAC97208050520611` |
+
+便携版含 `Penna.exe`、`LICENSE`、`release-1.3.0.sha256`、`release-notes-penna-1.3.0.md`；解压后 exe 哈希与上表一致。安装版 exe 因 NSIS 写入 bundle 信息，哈希为 `6B254FA42D5055DC19C713C144A28E0715FA9D639C7ADBBBBBD53095AA96F511`，与便携版不同。
+
+*小方工作室 · Penna · 构建与验收 · 1.3.0 · 2026-11-29*
+
+## 十三 1.4.0 页脚真实域与目录更新构建验收（1.4.0）
+
+### 13.1 版本与构建
+
+- 版本同步：`package.json`、`package-lock.json`（根与 packages[""]）、`src-tauri/Cargo.toml`、`Cargo.lock` 的 `name = "penna"`、`tauri.conf.json` 全部从 `1.3.0` 改为 `1.4.0`；欢迎页版本号随 `package.json` 自动更新；MCP `serverInfo.version` 随 `CARGO_PKG_VERSION` 自动变为 1.4.0。
+- 构建前关闭正在运行的 `penna.exe`，`$env:CARGO_BUILD_JOBS=2`，避免与其它三件软件的 Rust 构建争抢。
+- 本轮 CDP 端口 9462（release app），headless Edge 9463 给 e2e-1.2；9445–9450 被 Soroban 占用，禁用。回归旧脚本显式传 `PENNA_CDP=9462`（m0/m1/format-e2e 为裸端口，其余为 URL `http://127.0.0.1:9462`）。
+- release 包必须由 `npx tauri build` 产出（设置 production/cfg，加载嵌入 dist）；plain `cargo build --release` 仍是 devUrl，启动页 chrome-error。
+
+### 13.2 功能边界
+
+- **页脚域**：`footerMode` 枚举 `both` / `page` / `none`；导出按模式写 `word/footer1.xml` 标准五段式域（`fldChar begin` / `instrText " PAGE "`（或 `" NUMPAGES "`）/ `fldChar separate` / 缓存结果 / `fldChar end`）与 `sectPr` 的 `footerReference`；`none` 不写 footer 部件。导入按 footer 部件是否含 NUMPAGES / PAGE 回判模式并回填模板。编辑器内为预演值，不落盘成静态文本；Word 打开后自动重算。
+- **目录更新**：目录块可更新；改标题后点「更新目录」按大纲与分页重生成条目文本 / 层级 / 页码，面板反馈条目数；无标题时按钮禁用。
+- **MCP**：`penna_info` 增 `footer` / `footerMode`；顶层增 `tocItems` 目录条目数。当前章节高亮仍为纯交互态，不落盘、不暴露。
+
+### 13.3 验收命令与结果
+
+- `npm run build`：185 modules，CSS 68.39 kB（gzip 13.60 kB），JS index 646.88 kB（gzip 205.41 kB）；`tsc` 0 错误。
+- `node scripts/e2e-1.4.mjs`：33 PASS / 0 FAIL，覆盖两种页脚模式导出解压 `footer1.xml` 断言 `fldChar` begin / separate / end 与 `instrText` PAGE / NUMPAGES、`none` 无 footer 部件与 `footerReference`、导入回读 `footerMode` 与模板、目录插入、改标题后更新条目文本 / 页码 / 条目数反馈、无标题按钮禁用。
+- 原生 Word COM 重开：both 页脚域 2 个，代码 `PAGE | NUMPAGES`，文本「第 1 页 / 共 8 页」；纯页码域 1 个，代码 `PAGE`，文本「1」。
+- 回归：`e2e-m0 / e2e-m1 / m2 / m3 / m4 / m5 / m6 / m7-style` 退出码 0；`e2e-1.0` 37 PASS / 0 FAIL；`e2e-1.2` 25 PASS / 0 FAIL；`e2e-1.3` 34 PASS / 0 FAIL；`e2e-image-transform` 13 PASS / 0 FAIL；`mcp-smoke` PASS（serverInfo.version 1.4.0，8 工具，tocItems 与 footerMode 回读）。
+- 截图 `review-1.4/`：页脚 both / page、目录 before / after 各一张，1600×1000 与 900×760 两套共 8 张。
+
+### 13.4 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,270,080 B | `339E301633335A0F23EA921A03702FC69EEBE0C540FDAD1A8F7DEB67CECEEE35` |
+| `Penna_1.4.0_x64-setup.exe` | 1,558,360 B | `862C9E52910A15309E043464ABAF21FE49A9AF4894A5093722A6E855162DCE85` |
+| `Penna-1.4.0-portable-win64.zip` | 1,873,782 B | `59588139745BA2171E03E1A3D65233C7D9EC7817A5DD0131B6E015E9061C756F` |
+
+便携版含 `Penna.exe`、`LICENSE`、`release-1.4.0.sha256`、`release-notes-penna-1.4.0.md`；解压后 exe 哈希与上表一致（已校验 MATCH）。安装包静默安装到 `review-1.4\install-smoke`，退出码 0，文件版本 1.4.0；卸载退出码 0，目录删除，HKCU 无残留。安装版落盘 exe 因 NSIS 写入 bundle 信息，哈希为 `962699B2115DAE8EF502D4B7DC444C9320483AE5CA0977D1ACBAE9647A966327`，与便携版不同。四件（`Penna_1.4.0_x64-setup.exe` / `Penna-1.4.0-portable-win64.zip` / `release-1.4.0.sha256` / `release-notes-penna-1.4.0.md`）在产品目录 `Penna\` 与套件根 `Papyra\` 各放一份；setup 三处（NSIS 源文件 / 产品目录 / 套件根）哈希一致，zip、sha256、notes 两处副本哈希一致。
+
+*小方工作室 · Penna · 构建与验收 · 1.4.0 · 2026-11-29*
 
 
 

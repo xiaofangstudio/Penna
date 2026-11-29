@@ -39,6 +39,58 @@
   border-color: var(--border);
 }
 
+:root[data-theme="dark"] .doc-header {
+  border-color: var(--border);
+  background: rgba(23, 28, 36, 0.96);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
+}
+
+:root[data-theme="dark"] .doc-tabs {
+  border-color: var(--border);
+  background: #12171e;
+}
+
+:root[data-theme="dark"] .doc-tabs button {
+  color: var(--text-2);
+}
+
+:root[data-theme="dark"] .doc-tabs button:hover {
+  background: rgba(127, 156, 255, 0.1);
+  color: var(--accent);
+}
+
+:root[data-theme="dark"] .doc-tabs button.active {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+:root[data-theme="dark"] .doc-ribbon {
+  border-color: var(--border);
+  background: #171c24;
+}
+
+:root[data-theme="dark"] .rb-group {
+  border-color: rgba(58, 69, 84, 0.7);
+}
+
+:root[data-theme="dark"] .rb-large {
+  color: var(--text-2);
+}
+
+:root[data-theme="dark"] .rb-large:hover:not(:disabled),
+:root[data-theme="dark"] .rb-choice {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+:root[data-theme="dark"] .rb-large.active,
+:root[data-theme="dark"] .rb-choice.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 :root[data-theme="dark"] .docx-menu,
 :root[data-theme="dark"] .fmt-popover,
 :root[data-theme="dark"] .style-menu,
@@ -550,3 +602,9 @@
     width: 286px;
   }
 }
+
+:root[data-theme="dark"] .outline-pane { border-color: var(--border); }
+:root[data-theme="dark"] .outline-tool:hover:not(:disabled),
+:root[data-theme="dark"] .outline-close:hover { background: var(--surface-2); }
+:root[data-theme="dark"] .outline-row:hover { background: rgba(127, 156, 255, 0.1); }
+:root[data-theme="dark"] .outline-row.active { background: var(--accent-soft); }

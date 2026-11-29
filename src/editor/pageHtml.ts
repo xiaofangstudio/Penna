@@ -12,7 +12,9 @@ const escapeHtml = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const footerText = (page: PageSettings, index: number, pages: number) => {
-  const template = page.footer || "第 {page} 页 / 共 {pages} 页";
+  const mode = page.footerMode ?? "both";
+  if (mode === "none") return "";
+  const template = mode === "page" ? "{page}" : page.footer || "第 {page} 页 / 共 {pages} 页";
   return template.replace(/\{page\}/g, String(index + 1)).replace(/\{pages\}/g, String(pages));
 };
 
@@ -107,7 +109,7 @@ export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtml
       return `<section class="page">
   <div class="page-header"><span>${header}</span><span>PENNA</span></div>
   <div class="page-content"><div class="penna-prose">${group.nodes.join("\n")}</div></div>
-  ${page.showPageNumber === false ? "" : `<div class="page-footer"><span>${footer}</span></div>`}
+  ${page.showPageNumber === false || footer === "" ? "" : `<div class="page-footer"><span>${footer}</span></div>`}
 </section>`;
     })
     .join("\n");

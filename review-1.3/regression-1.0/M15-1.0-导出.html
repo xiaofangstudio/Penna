@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>M15-1.0</title>
+<style>:root { --page-w: 210mm; --page-h: 297mm; --page-size: 210mm 297mm; --mt: 20mm; --mb: 20mm; --ml: 25mm; --mr: 25mm; --header-top: 13.00mm; --footer-top: 280.00mm; --footer-justify: center; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { position: relative; width: var(--page-w); height: var(--page-h); margin: 0 auto 22px; background: #fff; overflow: hidden; break-after: page; page-break-after: always; }
+.page:last-child { break-after: auto; page-break-after: auto; }
+.page-header, .page-footer { position: absolute; left: var(--ml); right: var(--mr); height: 5mm; display: flex; align-items: center; color: #8f97a8; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8pt; letter-spacing: .05em; }
+.page-header { top: var(--header-top); justify-content: space-between; border-bottom: .35pt solid #e3e7f0; }
+.page-footer { top: var(--footer-top); justify-content: var(--footer-justify); border-top: .35pt solid #e3e7f0; }
+.page-content { height: 100%; padding: var(--mt) var(--mr) var(--mb) var(--ml); overflow: hidden; }
+.penna-prose { color: #222733; font-size: 12pt; line-height: 1.78; word-break: break-word; }
+.penna-prose > * { margin-top: 0; }
+.penna-prose p { margin: 0 0 .55em; min-height: 1.78em; }
+.penna-prose h1 { font-size: 26pt; line-height: 1.3; margin: .55em 0 .35em; font-weight: 700; }
+.penna-prose h2 { font-size: 20pt; line-height: 1.35; margin: .55em 0 .3em; font-weight: 700; }
+.penna-prose h3 { font-size: 16pt; line-height: 1.4; margin: .5em 0 .25em; font-weight: 700; }
+.penna-prose h4 { font-size: 14pt; line-height: 1.4; margin: .5em 0 .2em; font-weight: 700; }
+.penna-prose h5 { font-size: 12.5pt; line-height: 1.45; margin: .45em 0 .2em; font-weight: 700; }
+.penna-prose h6 { font-size: 11pt; line-height: 1.45; margin: .45em 0 .2em; font-weight: 700; }
+.penna-prose ul, .penna-prose ol { margin: .25em 0 .6em; padding-left: 1.5em; }
+.penna-prose li { margin: .12em 0; }
+.penna-prose blockquote { margin: .5em 0; padding: .2em 0 .2em 1em; border-left: 2pt solid #cbd2e0; color: #5c6578; }
+.penna-prose pre { margin: .5em 0; padding: .6em .8em; background: #f5f7fb; border: .35pt solid #e3e7f0; white-space: pre-wrap; font-family: "Cascadia Code", Consolas, monospace; font-size: 9.5pt; line-height: 1.6; }
+.penna-prose code { padding: 0 .15em; background: #f5f7fb; font-family: "Cascadia Code", Consolas, monospace; font-size: .92em; }
+.penna-prose hr { border: 0; border-top: .6pt solid #d5dbe9; margin: 1em 0; }
+.penna-prose a { color: #3b5bdb; text-decoration: underline; }
+.penna-prose img { max-width: 100%; height: auto; display: block; margin: .5em 0; }
+.penna-prose img[data-align="left"] { margin-left: 0; margin-right: auto; }
+.penna-prose img[data-align="center"] { margin-left: auto; margin-right: auto; }
+.penna-prose img[data-align="right"] { margin-left: auto; margin-right: 0; }
+.penna-prose table { width: 100%; border-collapse: collapse; margin: .6em 0; table-layout: fixed; }
+.penna-prose th, .penna-prose td { border: .5pt solid #c8cfdd; padding: .25em .4em; vertical-align: top; font-size: 10.5pt; }
+.penna-prose th { background: #f2f5fa; font-weight: 700; }
+.penna-prose .selectedCell:after { display: none; }
+.penna-prose .tableWrapper { overflow: visible; }
+.penna-prose .doc-toc { margin: 4pt 0 16pt; padding: 8pt 10pt; border-left: 2pt solid #0e9f6e; background: #f3faf7; }
+.penna-prose .doc-toc-title { font-family: "Segoe UI", "PingFang SC", sans-serif; font-size: 9pt; font-weight: 700; letter-spacing: .16em; color: #14532d; margin-bottom: 5pt; }
+.penna-prose .doc-toc-row { display: flex; gap: 8pt; padding: 2pt 0; border-bottom: .3pt dotted #d8e4de; font-size: 9pt; }
+.penna-prose .doc-toc-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.penna-prose .doc-toc-page { color: #7a8394; }
+.penna-prose .doc-toc-row.level-2 { padding-left: 8pt; }
+.penna-prose .doc-toc-row.level-3, .penna-prose .doc-toc-row.level-4, .penna-prose .doc-toc-row.level-5, .penna-prose .doc-toc-row.level-6 { padding-left: 16pt; }
+.penna-prose .doc-footnote-ref { vertical-align: super; font-size: .64em; font-weight: 700; color: #2f6fdd; line-height: 0; }
+.penna-prose .doc-footnote-list { margin-top: 18pt; padding-top: 6pt; border-top: .5pt solid #d5dbe9; color: #5c6578; font-size: 9pt; line-height: 1.65; }
+.penna-prose .doc-footnote-title { margin-bottom: 3pt; color: #222733; font-size: 9.5pt; font-weight: 700; letter-spacing: .08em; }
+.penna-prose .doc-footnote-item { display: flex; gap: 5pt; margin: 0 0 2pt; }
+.penna-prose .doc-footnote-num { flex: 0 0 auto; color: #2f6fdd; font-weight: 700; }
+.penna-prose .doc-footnote-text { flex: 1; }
+.penna-prose .doc-caption { display: flex; gap: 6pt; justify-content: center; margin: 4pt 0 10pt; color: #5c6578; font-size: 9.5pt; text-align: center; text-indent: 0; }
+.penna-prose .doc-caption-prefix { font-weight: 700; color: #222733; }
+.penna-prose .doc-cross-ref { color: #2f6fdd; }
+@page { size: var(--page-size); margin: 0; }
+@media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
+@media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="page-header"><span>M15-1.0</span><span>PENNA</span></div>
+  <div class="page-content"><div class="penna-prose"><h1>Penna 1.0 引用体系</h1>
+<p>本文验证脚注、题注与交叉引用：脚注挂在正文句末，题注给图表编号，交叉引用随重排自动更新。<sup data-footnote-id="fn-mx1ec2qt-pe6q" class="doc-footnote-ref" title="脚注 1">1</sup><img class="ProseMirror-separator" alt=""><span data-cross-ref="fig-mx1ec35y-8lsq" data-cross-kind="图" data-cross-number="1" class="doc-cross-ref">图 1</span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak"></p>
+<p>第二段用于插入交叉引用，指向下方第一张图的题注。</p>
+<p id="fig-mx1ec35y-8lsq" kind="图" number="1" data-caption-kind="图" data-caption-id="fig-mx1ec35y-8lsq" data-caption-number="1" class="doc-caption"><span class="doc-caption-prefix">图 1</span><span class="doc-caption-body">1.0 架构示意</span></p>
+<p id="tbl-mx1ec3gb-5b2b" kind="表" number="1" data-caption-kind="表" data-caption-id="tbl-mx1ec3gb-5b2b" data-caption-number="1" class="doc-caption"><span class="doc-caption-prefix">表 1</span><span class="doc-caption-body">字段说明</span></p>
+<p>第三段补充正文，保证页面高度足够观察页脚与文末脚注区。</p>
+<section data-footnote-list="true" class="doc-footnote-list" contenteditable="false"><div class="doc-footnote-title">脚注</div><p class="doc-footnote-item" data-footnote-note="fn-mx1ec2qt-pe6q"><sup class="doc-footnote-num">1</sup><span class="doc-footnote-text">这是 1.0 的第一条脚注，说明引用编号规则。</span></p></section></div></div>
+  <div class="page-footer"><span>第 1 页 / 共 1 页</span></div>
+</section>
+</body>
+</html>
