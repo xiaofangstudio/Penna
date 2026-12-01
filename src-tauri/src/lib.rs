@@ -391,11 +391,18 @@ fn pdf_export(path: String, html: String) -> Result<SaveResult, String> {
     export::pdf(&html, &path)
 }
 
+#[tauri::command]
+fn system_username() -> String {
+    std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "本地用户".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_package, save_package, package_exists, docx_import, docx_export, write_text_file, pdf_export])
+        .invoke_handler(tauri::generate_handler![load_package, save_package, package_exists, docx_import, docx_export, write_text_file, pdf_export, system_username])
         .run(tauri::generate_context!())
         .expect("运行 Penna 时出错");
 }

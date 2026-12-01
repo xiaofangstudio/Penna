@@ -2540,6 +2540,22 @@ button:focus-visible,
 .comment-actions button.danger:hover { background: #fdf2f3; }
 .comment-reply-form { margin-top: 7px; padding-top: 7px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 5px; }
 .comment-reply-form div { display: flex; justify-content: flex-end; gap: 5px; }
+
+/* 修订标记 */
+.doc-rev-ins,
+.doc-rev-del { font: inherit; font-size: inherit; line-height: inherit; font-weight: inherit; font-family: inherit; border-radius: 2px; }
+.doc-rev-ins { text-decoration: underline; text-decoration-color: #1f9d6b; text-decoration-thickness: 1px; text-underline-offset: 3px; color: #2bb67e; }
+.doc-rev-del { text-decoration: line-through; text-decoration-color: #e0655d; text-decoration-thickness: 1px; color: #e0655d; }
+.revision-panel { width: 336px; }
+.revision-author { display: flex; align-items: center; gap: 8px; padding: 2px 2px 0; }
+.revision-author label { flex: none; font-size: 11px; color: var(--text-2); }
+.revision-author input { flex: 1; height: 28px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text); font-family: var(--ui-font); font-size: 11px; }
+.revision-author input:focus { outline: none; border-color: var(--accent-line); }
+.revision-bulk { display: flex; gap: 6px; }
+.revision-bulk button { flex: 1; }
+.revision-author-line { margin: 6px 0 0; color: var(--text-3); font-size: 10px; }
+.comment-card blockquote.rev-del-quote { border-left-color: #e6a39f; background: #fdf3f2; color: #9c352f; }
+
 .export-menu { width: 262px; max-height: calc(100vh - 92px); overflow-y: auto; }
 .menu-label { display: block; padding: 5px 9px 3px; color: var(--text-3); font-family: var(--ui-font); font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; }
 

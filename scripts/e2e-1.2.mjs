@@ -70,7 +70,7 @@ for (const tab of ["插入", "布局", "引用", "审阅", "视图", "导出"]) 
 check(groupCounts["插入"].groups === 3, "插入页签 3 个分组");
 check(groupCounts["布局"].groups === 4, "布局页签 4 个分组");
 check(groupCounts["引用"].groups === 3, "引用页签 3 个分组");
-check(groupCounts["审阅"].groups === 3, "审阅页签 3 个分组");
+check(groupCounts["审阅"].groups === 4, "审阅页签 4 个分组");
 check(groupCounts["视图"].groups === 3, "视图页签 3 个分组");
 check(groupCounts["导出"].groups === 3, "导出页签 3 个分组");
 check(Object.values(groupCounts).reduce((sum, item) => sum + item.buttons, 0) >= 24, "其余页签共 24+ 个命令按钮");

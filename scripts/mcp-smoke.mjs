@@ -59,14 +59,14 @@ const initialized = await rpc("initialize", {
   clientInfo: { name: "penna-e2e", version: "0.6.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "1.4.0");
+assert.equal(initialized.result?.serverInfo?.version, "1.5.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
 
 const catalog = await rpc("tools/list", {});
 const names = catalog.result.tools.map((tool) => tool.name);
-assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_outline", "penna_read_text", "penna_validate_package", "penna_word_count"]);
+assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_outline", "penna_read_text", "penna_revisions_list", "penna_validate_package", "penna_word_count"]);
 for (const tool of catalog.result.tools) {
   assert.equal(tool.inputSchema.type, "object");
   assert.ok(tool.inputSchema.required.includes("path"));
@@ -91,12 +91,21 @@ for (const key of ["header", "headerFirst", "firstHeader", "evenOdd", "evenHeade
 }
 assert.ok(["both", "page", "none"].includes(info.headers.footerMode), `footerMode 非法 ${info.headers.footerMode}`);
 assert.ok(Number.isInteger(info.tocItems) && info.tocItems >= 0, `tocItems 异常 ${info.tocItems}`);
-log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段 · 页眉页脚规则已返回 · 目录条目 ${info.tocItems}`);
+assert.ok(info.revisions && Number.isInteger(info.revisions.insertions) && Number.isInteger(info.revisions.deletions) && Array.isArray(info.revisions.authors) && Number.isInteger(info.revisions.total), `revisions 摘要异常 ${JSON.stringify(info.revisions)}`);
+log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段 · 页眉页脚规则已返回 · 目录条目 ${info.tocItems} · 修订 ${info.revisions.total}（插入 ${info.revisions.insertions} / 删除 ${info.revisions.deletions}）`);
 
 const outline = await call("penna_outline", { path: sample });
 assert.ok(outline.count >= 2, `大纲节点数异常 ${outline.count}`);
 assert.ok(outline.items.every((item) => typeof item.ordinal === "number" && item.level >= 1 && item.level <= 6 && typeof item.text === "string"));
 log(`penna_outline OK · ${outline.count} 个标题 · ${outline.items.map((i) => `H${i.level} ${i.text}`).join(" / ")}`);
+
+const revisions = await call("penna_revisions_list", { path: sample });
+assert.ok(Number.isInteger(revisions.count) && Array.isArray(revisions.items), "revisions_list 返回结构异常");
+for (const item of revisions.items) {
+  assert.ok(["ins", "del"].includes(item.type), `修订类型非法 ${item.type}`);
+  assert.ok(typeof item.id === "string" && typeof item.author === "string" && typeof item.date === "string" && typeof item.text === "string");
+}
+log(`penna_revisions_list OK · ${revisions.count} 条修订`);
 
 const text = await call("penna_read_text", { path: sample });
 assert.ok(text.text.startsWith("M1 能写"));

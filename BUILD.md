@@ -1,6 +1,6 @@
 # Penna 构建与验收
 
-> Papyra 办公套件之三 · 文字处理 · 版本 `1.4.0`（页脚真实 PAGE/NUMPAGES 域 + 目录更新）· 2026-11-29
+> Papyra 办公套件之三 · 文字处理 · 版本 `1.5.0`（真修订模式：插入/删除可追踪 + 接受/拒绝 + 修订列表跳转 + 标准 `w:ins`/`w:del` 落盘回读）· 2026-11-30
 
 ## 一 环境
 
@@ -583,6 +583,46 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 便携版含 `Penna.exe`、`LICENSE`、`release-1.4.0.sha256`、`release-notes-penna-1.4.0.md`；解压后 exe 哈希与上表一致（已校验 MATCH）。安装包静默安装到 `review-1.4\install-smoke`，退出码 0，文件版本 1.4.0；卸载退出码 0，目录删除，HKCU 无残留。安装版落盘 exe 因 NSIS 写入 bundle 信息，哈希为 `962699B2115DAE8EF502D4B7DC444C9320483AE5CA0977D1ACBAE9647A966327`，与便携版不同。四件（`Penna_1.4.0_x64-setup.exe` / `Penna-1.4.0-portable-win64.zip` / `release-1.4.0.sha256` / `release-notes-penna-1.4.0.md`）在产品目录 `Penna\` 与套件根 `Papyra\` 各放一份；setup 三处（NSIS 源文件 / 产品目录 / 套件根）哈希一致，zip、sha256、notes 两处副本哈希一致。
 
 *小方工作室 · Penna · 构建与验收 · 1.4.0 · 2026-11-29*
+
+## 十四 1.5.0 真修订模式构建验收（1.5.0）
+
+### 14.1 版本与构建
+
+- 版本同步：`package.json`、`package-lock.json`（根与 packages[""]）、`src-tauri/Cargo.toml`、`Cargo.lock` 的 `name = "penna"`、`tauri.conf.json` 全部从 `1.4.0` 改为 `1.5.0`；欢迎页版本号随 `package.json` 自动更新；MCP `serverInfo.version` 随 `CARGO_PKG_VERSION` 自动变为 1.5.0。
+- 构建前关闭正在运行的 `penna.exe`（含套件根旧实例），`$env:CARGO_BUILD_JOBS=2`，避免与其它三件软件的 Rust 构建争抢。
+- 本轮 CDP 端口 9462（release app），headless Edge 9463 给 e2e-1.2；9445–9450 被 Soroban 占用，禁用。release 包由 `npx tauri build` 产出（production/cfg，加载嵌入 dist）。
+
+### 14.2 功能边界
+
+- **修订标记**：前端用两个自定义 Mark 承载——`revisionIns`（插入修订，下划线 + 绿色底纹）、`revisionDel`（删除修订，删除线 + 红色底纹）；attrs 含 `id` / `author` / `date`（ISO8601 带毫秒与时区）/ `dateMs`。修订状态随文档 JSON 持久化在 `.penna`，与批注 Mark 同思路。
+- **接受 / 拒绝**：接受单条/全部（ins 剥离标记转正文、del 真正移除）；拒绝单条/全部（ins 移除、del 剥离标记恢复正文）；全部操作在单条事务内完成，一次历史。修订列表面板逐条列出类型、作者、时间、摘要，点击跳转并选中高亮。
+- **标准 docx 落盘**：导出 `word/document.xml` 时插入包 `w:ins`（内含 `w:r`/`w:t`），删除包 `w:del`（内含 `w:r`/`w:delText`），属性 `w:id` / `w:author` / `w:date`；导入从 `w:ins` / `w:del` 恢复标记、作者与时间，重开文档修订仍在、仍可接受 / 拒绝。
+- **MCP**：`penna_info` 增 `revisions` 摘要（`insertions` / `deletions` / `authors` / `total`）；新增只读工具 `penna_revisions_list`（`id` / `type` / `author` / `date` / `text` 摘要）。当前修订开关高亮、面板展开等纯交互态不写入文档、不随 `.docx` 落盘，因此不暴露给 MCP。
+- **真实按键链路**：通过 ProseMirror 插件（`addProseMirrorPlugins`）拦截 `handleTextInput` / `handleKeyDown` / `handlePaste`：修订开启时直接键入生成插入修订（连续字符合并为同一条 ins），退格 / Delete 把选中或相邻字符转为删除修订（原文保留），粘贴按插入处理；修订关闭时全部放行给默认编辑，不产生修订。端到端用 `page.keyboard.type` / `press('Backspace')` 真实键盘事件驱动。
+- **本期未做**：字符格式变更修订 `w:rPrChange` 暂未实现；Enter 拆分段落时段落标记本身的块级插入修订、跨段落删除的整段 `w:del` 段落标记尚未建模（插入文本与删除字符已跟踪）。
+
+### 14.3 验收命令与结果
+
+- `npm run build`：187 modules，CSS 69.44 kB（gzip 13.82 kB），JS index 657.01 kB（gzip 208.36 kB）；`tsc` 0 错误。
+- `cargo test`：13 passed / 0 failed。
+- `node scripts/e2e-1.5.mjs`：57 PASS / 0 FAIL，覆盖欢迎页版本串 1.5.0、开修订→插入两段→删除两段→列表条数与类型→逐条跳转→接受当前→拒绝当前→接受全部→拒绝全部（各断文本结果）→**真实键盘键入 3 字合并为 1 条插入修订**→**退格 1 次产生 1 条删除修订且原文仍在**→**关闭修订后键盘键入不新增修订**→导出解压读 `w:ins` / `w:del` 的 id / author / date→再导入恢复修订→Word COM 修订计数 / 类型 / 作者 / 日期→AcceptAll 后正文比对→四处 exe FileVersion 与哈希断言→控制台 0 错误。
+- 原生 Word COM 重开 `review-1.5/1.5-revisions.docx`：`Revisions.Count = 4`，类型 `[1, 1, 2, 2]`（wdRevisionInsert=1 / wdRevisionDelete=2），作者均为「测试作者」，日期非空；`AcceptAllRevisions` 后正文含两条保留基线与两条插入，不含两条被删段。
+- 回归：`e2e-m0 / e2e-m1 / m2 / m3 / m4 / m5 / m6 / m7-style` 退出码 0；`e2e-1.0` 退出码 0（37 断言）；`e2e-1.2` 25 PASS / 0 FAIL；`e2e-1.3` 34 PASS / 0 FAIL；`e2e-1.4` 33 PASS / 0 FAIL；`e2e-image-transform` 13 PASS / 0 FAIL；`mcp-smoke` PASS（serverInfo.version 1.5.0，9 工具，修订摘要与列表回读）。
+- 截图 `review-1.5/`：修订开启态、修订列表面板、接受 / 拒绝后状态、关闭修订正常编辑，1600×1000 与 900×760 两套共 8 张。
+
+### 14.4 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,293,632 B | `C85C66DFFD7355C5C22F9D597B12D275FD5370351A85DE86BD3D8B4E536C58AE` |
+| `Penna_1.5.0_x64-setup.exe` | 1,568,370 B | `CC407D6CE07A1658A073F153F50AC2956AC7E3C212CB9DEAC866BC4A710956FA` |
+| `Penna-1.5.0-portable-win64.zip` | 1,887,088 B | `E110777E6276714BBD2FF7D4FA43145A7E125FC54F29275FCDE82BF00D59A806` |
+
+- 四处 exe（发布 release exe / 产品目录 `Penna\Penna.exe` / 套件根 `Papyra\Penna.exe` / 便携包内 `Penna.exe`）FileVersion 与 ProductVersion 均 `1.5.0`，SHA-256 一致为 `C85C66DF…36C58AE`。
+- 便携版含 `Penna.exe`、`LICENSE`、`release-1.5.0.sha256`、`release-notes-penna-1.5.0.md`；包内 sha 只列 exe + setup。安装包静默安装到 `review-1.5\install-smoke`，退出码 0，文件版本 1.5.0；卸载退出码 0，目录删除，HKCU 无残留。安装版落盘 exe 因 NSIS 写入 bundle 信息，哈希为 `8587C9EBCC5DD2DE26231813E3D818B0CE36EE6598EA0EE422A2119FAC83CF59`，与便携版不同（属正常）。
+- 四件（`Penna_1.5.0_x64-setup.exe` / `Penna-1.5.0-portable-win64.zip` / `release-1.5.0.sha256` / `release-notes-penna-1.5.0.md`）在产品目录 `Penna\` 与套件根 `Papyra\` 各放一份；setup 三处（NSIS 源文件 / 产品目录 / 套件根）哈希一致，zip、sha256、notes 两处副本哈希一致。
+
+*小方工作室 · Penna · 构建与验收 · 1.5.0 · 2026-11-30*
 
 
 

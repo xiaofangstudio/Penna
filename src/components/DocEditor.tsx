@@ -38,6 +38,8 @@ import { FindReplacePanel } from "./FindReplacePanel";
 import { StylePanel } from "./StylePanel";
 import { ReferencePanel } from "./ReferencePanel";
 import { OutlinePane, type OutlineItem } from "./OutlinePane";
+import { RevisionIns, RevisionDel, RevisionTracking, listRevisions, acceptRevision, rejectRevision, acceptAllRevisions, rejectAllRevisions, jumpRevision, markSelectionIns, markSelectionDel, insertTrackedParagraph, revisionSummary as summarizeRevisions, type RevisionItem } from "../editor/DocRevision";
+import { RevisionsPanel } from "./RevisionsPanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -69,6 +71,17 @@ export type EditorHandle = {
   outline: () => { count: number; items: OutlineItem[]; active: number | null; paneOpen: boolean };
   outlineJump: (ordinal: number) => boolean;
   outlineTogglePane: () => void;
+  revisions: () => RevisionItem[];
+  revisionSummary: () => { insertions: number; deletions: number; authors: string[]; total: number };
+  revisionSetAuthor: (name: string) => void;
+  revisionTrackInsert: (text: string) => boolean;
+  revisionMarkIns: () => boolean;
+  revisionMarkDel: () => boolean;
+  revisionAccept: (id: string) => boolean;
+  revisionReject: (id: string) => boolean;
+  revisionAcceptAll: () => boolean;
+  revisionRejectAll: () => boolean;
+  revisionJump: (id: string) => boolean;
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -194,6 +207,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [commentOpen, setCommentOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
+  const [revisionOpen, setRevisionOpen] = useState(false);
   const [activeComment, setActiveComment] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
@@ -232,6 +246,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       DocImage.configure({ allowBase64: true, HTMLAttributes: { class: "doc-image" } }),
       DocToc,
       DocComment,
+      RevisionIns,
+      RevisionDel,
+      RevisionTracking,
       FootnoteRef,
       FootnoteList,
       CaptionLine,
@@ -318,6 +335,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     });
     return { count, items };
   };
+
+  const currentAuthor = (): string => (page.revisionAuthor ?? "").trim() || "本地用户";
+  const revSummary = () => (editor ? summarizeRevisions(editor) : { insertions: 0, deletions: 0, authors: [] as string[], total: 0 });
 
   const collectOutline = (): OutlineItem[] => {
     if (!editor) return [];
@@ -644,6 +664,17 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     outline: () => ({ count: collectOutline().length, items: collectOutline(), active: activeOrdinal, paneOpen: outlineOpen }),
     outlineJump: (ordinal: number) => jumpToHeading(ordinal),
     outlineTogglePane: () => setOutlineOpen((open) => !open),
+    revisions: () => (editor ? listRevisions(editor) : []),
+    revisionSummary: () => revSummary(),
+    revisionSetAuthor: (name: string) => props.onPageChange({ ...page, revisionAuthor: name.trim() }),
+    revisionTrackInsert: (text: string) => (editor ? insertTrackedParagraph(editor, text, currentAuthor()) : false),
+    revisionMarkIns: () => (editor ? markSelectionIns(editor, currentAuthor()) : false),
+    revisionMarkDel: () => (editor ? markSelectionDel(editor, currentAuthor()) : false),
+    revisionAccept: (id: string) => (editor ? acceptRevision(editor, id) : false),
+    revisionReject: (id: string) => (editor ? rejectRevision(editor, id) : false),
+    revisionAcceptAll: () => (editor ? acceptAllRevisions(editor) : false),
+    revisionRejectAll: () => (editor ? rejectAllRevisions(editor) : false),
+    revisionJump: (id: string) => (editor ? jumpRevision(editor, id) : false),
   }));
 
   const repaginate = useCallback(() => {
@@ -705,6 +736,14 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       cancelAnimationFrame(rafRef.current);
     };
   }, [editor, repaginate, focusEnd]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const storage = editor.storage.pennaRevisionTracking as { enabled: boolean; author: string } | undefined;
+    if (!storage) return;
+    storage.enabled = page.trackChanges !== false;
+    storage.author = currentAuthor();
+  }, [editor, page.trackChanges, page.revisionAuthor]);
 
   useEffect(() => {
     if (!styleOpen) return;
@@ -1206,6 +1245,14 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                   <span>已解决 <b>{props.comments.length - openComments}</b></span>
                 </div>
               </RibbonGroup>
+              <RibbonGroup label="修订">
+                <RibbonButton icon={<Icon name="pen" />} label="修订开关" onClick={() => props.onPageChange({ ...page, trackChanges: !page.trackChanges })} active={page.trackChanges !== false} />
+                <RibbonButton icon={<Icon name="comment" />} label="修订列表" onClick={() => setRevisionOpen((open) => !open)} active={revisionOpen} />
+                <div className="rb-stats">
+                  <span>插入 <b>{revSummary().insertions}</b></span>
+                  <span>删除 <b>{revSummary().deletions}</b></span>
+                </div>
+              </RibbonGroup>
               <RibbonGroup label="文档统计">
                 <div className="rb-stats wide">
                   <span>页 <b>{pages}</b></span>
@@ -1392,6 +1439,19 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             props.onCommentsChange(props.comments.filter((item) => item.id !== id));
             setActiveComment((current) => (current === id ? null : current));
           }}
+        />
+      ) : null}
+      {revisionOpen ? (
+        <RevisionsPanel
+          items={editor ? listRevisions(editor) : []}
+          author={currentAuthor()}
+          onAuthorChange={(name) => props.onPageChange({ ...page, revisionAuthor: name })}
+          onClose={() => setRevisionOpen(false)}
+          onJump={(id) => editor && jumpRevision(editor, id)}
+          onAccept={(id) => editor && acceptRevision(editor, id)}
+          onReject={(id) => editor && rejectRevision(editor, id)}
+          onAcceptAll={() => editor && acceptAllRevisions(editor)}
+          onRejectAll={() => editor && rejectAllRevisions(editor)}
         />
       ) : null}
       {referenceOpen ? (

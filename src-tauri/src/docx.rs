@@ -313,6 +313,71 @@ fn parse_run(run: Node, rels: &HashMap<String, Relationship>, media: &HashMap<St
     nodes
 }
 
+fn revision_mark(kind: &str, id: &str, author: &str, date: &str) -> Value {
+    let date_ms = chrono_parse_ms(date);
+    json!({ "type": kind, "attrs": { "id": id, "author": author, "date": date, "dateMs": date_ms } })
+}
+
+fn chrono_parse_ms(date: &str) -> i64 {
+    // 前端写入 ISO8601 带毫秒与时区；纯手写宽松解析，失败回落 0（不参与外部 crate）。
+    let digits: Vec<i64> = date
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|value| !value.is_empty())
+        .filter_map(|value| value.parse::<i64>().ok())
+        .collect();
+    if digits.len() < 6 {
+        return 0;
+    }
+    let (y, mo, d, h, mi, s) = (digits[0], digits[1], digits[2], digits[3], digits[4], digits[5]);
+    let ms = if digits.len() > 6 { digits[6] } else { 0 };
+    let year = if mo <= 2 { y - 1 } else { y };
+    let era = if year >= 0 { year / 400 } else { year / 400 - 1 };
+    let yoe = year - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    (days * 86_400 + h * 3_600 + mi * 60 + s) * 1_000 + ms
+}
+
+fn parse_revision(
+    container: Node,
+    rels: &HashMap<String, Relationship>,
+    media: &HashMap<String, Vec<u8>>,
+    warnings: &mut Vec<Degradation>,
+    kind: &str,
+) -> Vec<Value> {
+    let id = container.attribute((W_NS, "id")).unwrap_or("0").to_string();
+    let author = container.attribute((W_NS, "author")).unwrap_or("").to_string();
+    let date = container.attribute((W_NS, "date")).unwrap_or("").to_string();
+    let mark = revision_mark(kind, &id, &author, &date);
+    let mut nodes = Vec::new();
+    for run in container.children().filter(|node| node.has_tag_name((W_NS, "r"))) {
+        if kind == "revisionDel" {
+            let mut buffer = String::new();
+            for child in run.children().filter(Node::is_element) {
+                if child.has_tag_name((W_NS, "delText")) {
+                    buffer.push_str(child.text().unwrap_or_default());
+                }
+            }
+            if !buffer.is_empty() {
+                let mut marks = paragraph_marks(run);
+                marks.push(mark.clone());
+                nodes.push(text_value(&buffer, &marks));
+            }
+        } else {
+            for mut node in parse_run(run, rels, media, warnings) {
+                if node.get("type").and_then(Value::as_str) == Some("text") {
+                    let mut marks: Vec<Value> = node.get("marks").cloned().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                    marks.push(mark.clone());
+                    node["marks"] = Value::Array(marks);
+                }
+                nodes.push(node);
+            }
+        }
+    }
+    nodes
+}
+
 fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap<String, Vec<u8>>, warnings: &mut Vec<Degradation>) -> Option<Value> {
     let blip = node.descendants().find(|child| child.has_tag_name((A_NS, "blip")))?;
     if node.descendants().any(|child| child.has_tag_name((A_NS, "chart")) || child.has_tag_name(("http://schemas.openxmlformats.org/drawingml/2006/chart", "chart"))) {
@@ -402,6 +467,10 @@ fn parse_paragraph(
             for run in child.children().filter(|node| node.has_tag_name((W_NS, "r"))) {
                 content.extend(parse_run(run, rels, media, warnings));
             }
+        } else if child.has_tag_name((W_NS, "ins")) {
+            content.extend(parse_revision(child, rels, media, warnings, "revisionIns"));
+        } else if child.has_tag_name((W_NS, "del")) {
+            content.extend(parse_revision(child, rels, media, warnings, "revisionDel"));
         } else if child.has_tag_name((W_NS, "drawing")) {
             if let Some(image) = parse_image(child, rels, media, warnings) {
                 content.push(image);
@@ -591,8 +660,6 @@ fn scan_degradations(xml: &str) -> Vec<Degradation> {
         ("SmartArt / 艺术字", "mc:AlternateContent", "兼容图形按普通段落导入，图形版式与文字效果丢失"),
         ("文本框", "w:txbxContent", "文本框内文字保留，框体位置与版式丢失"),
         ("公式", "m:oMath", "公式按纯文本读取，公式对象不可编辑"),
-        ("修订记录", "w:ins", "修订按最终文本导入，修订痕迹与作者信息丢失"),
-        ("修订记录", "w:del", "删除修订按最终文本导入，改动历史丢失"),
         ("OLE 对象", "w:object", "嵌入对象未导入，只保留周围文字"),
         ("批注", "w:commentReference", "批注标记未导入，批注正文丢失"),
         ("域代码", "w:fldSimple", "域结果按当前文本读取，域公式丢失"),
@@ -1069,7 +1136,14 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
         if kind == "text" {
             let text = node.get("text").and_then(Value::as_str).unwrap_or("");
             let marks = node.get("marks").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
-            runs.push_str(&run_with_marks(text, marks, ctx));
+            let revision = marks.iter().find(|mark| {
+                let kind = mark.get("type").and_then(Value::as_str).unwrap_or("");
+                kind == "revisionIns" || kind == "revisionDel"
+            });
+            match revision {
+                Some(rev) => runs.push_str(&revision_runs(text, marks, rev, ctx)),
+                None => runs.push_str(&run_with_marks(text, marks, ctx)),
+            }
         } else if kind == "hardBreak" {
             runs.push_str("<w:r><w:br/></w:r>");
         } else if kind == "image" {
@@ -1093,7 +1167,7 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
     runs
 }
 
-fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
+fn mark_props(marks: &[Value], ctx: &mut Ctx) -> String {
     let mut props = String::new();
     for mark in marks {
         match mark.get("type").and_then(Value::as_str).unwrap_or("") {
@@ -1121,7 +1195,16 @@ fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
             _ => {}
         }
     }
-    let rpr = if props.is_empty() { String::new() } else { format!("<w:rPr>{props}</w:rPr>") };
+    props
+}
+
+fn rpr_for(props: &str) -> String {
+    if props.is_empty() { String::new() } else { format!("<w:rPr>{props}</w:rPr>") }
+}
+
+fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
+    let props = mark_props(marks, ctx);
+    let rpr = rpr_for(&props);
     let mut out = String::new();
     for (index, line) in text.split('\n').enumerate() {
         if index > 0 {
@@ -1130,6 +1213,37 @@ fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
         out.push_str(&format!("<w:r>{rpr}<w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(line)));
     }
     out
+}
+
+fn revision_runs(text: &str, marks: &[Value], revision: &Value, ctx: &mut Ctx) -> String {
+    let rev_type = revision.get("type").and_then(Value::as_str).unwrap_or("revisionIns");
+    let attrs = revision.get("attrs").unwrap_or(&Value::Null);
+    let id = attrs.get("id").and_then(Value::as_str).unwrap_or("0");
+    let author = attrs.get("author").and_then(Value::as_str).unwrap_or("");
+    let date = attrs.get("date").and_then(Value::as_str).unwrap_or("");
+    let other: Vec<Value> = marks
+        .iter()
+        .filter(|mark| {
+            let kind = mark.get("type").and_then(Value::as_str).unwrap_or("");
+            kind != "revisionIns" && kind != "revisionDel"
+        })
+        .cloned()
+        .collect();
+    let props = mark_props(&other, ctx);
+    let rpr = rpr_for(&props);
+    let (tag, text_tag) = if rev_type == "revisionDel" { ("del", "delText") } else { ("ins", "t") };
+    let mut body = String::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            body.push_str("<w:r><w:br/></w:r>");
+        }
+        body.push_str(&format!("<w:r>{rpr}<w:{text_tag} xml:space=\"preserve\">{}</w:{text_tag}></w:r>", esc(line)));
+    }
+    format!(
+        "<w:{tag} w:id=\"{id}\" w:author=\"{}\" w:date=\"{}\">{body}</w:{tag}>",
+        esc(author),
+        esc(date)
+    )
 }
 
 fn render_image_block(node: &Value, ctx: &mut Ctx) -> String {

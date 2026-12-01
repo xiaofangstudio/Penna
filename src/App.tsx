@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { A4_PAGE, EMPTY_DOCUMENT, countText, loadRecent, rememberRecent, titleFromPath, type CommentThread, type DocumentPackage, type PageSettings, type RecentDocument } from "./lib/model";
-import { exportDocx, exportPdf, importDocx, loadPackage, pickDocxOpenPath, pickDocxSavePath, pickExportPath, pickOpenPath, pickSavePath, savePackage, writeTextFile, type Degradation } from "./lib/tauri";
+import { exportDocx, exportPdf, getSystemUsername, importDocx, loadPackage, pickDocxOpenPath, pickDocxSavePath, pickExportPath, pickOpenPath, pickSavePath, savePackage, writeTextFile, type Degradation } from "./lib/tauri";
 import { documentToMarkdown } from "./lib/markdown";
 import { Splash } from "./components/Splash";
 import { Welcome } from "./components/Welcome";
@@ -38,6 +38,7 @@ export function App() {
   const [docxNotice, setDocxNotice] = useState<DocxNotice | null>(null);
   const [leaveIntent, setLeaveIntent] = useState<LeaveIntent>(null);
   const [dark, setDark] = useState(() => localStorage.getItem("penna:theme") === "dark");
+  const [sysAuthor, setSysAuthor] = useState("本地用户");
   const editorRef = useRef<EditorHandle>(null);
   const documentRef = useRef(document);
   const commentsRef = useRef<CommentThread[]>([]);
@@ -58,6 +59,10 @@ export function App() {
   useEffect(() => {
     documentRef.current = document;
   }, [document]);
+
+  useEffect(() => {
+    void getSystemUsername().then((name) => { if (name) setSysAuthor(name); });
+  }, []);
 
   useEffect(() => {
     if (!flash) return;
@@ -83,7 +88,9 @@ export function App() {
   });
 
   const createDocument = () => {
-    setDocument(freshDocument());
+    const fresh = freshDocument();
+    fresh.page = { ...fresh.page, revisionAuthor: sysAuthor };
+    setDocument(fresh);
     setComments([]);
     commentsRef.current = [];
     setDocKey((key) => key + 1);
@@ -101,6 +108,7 @@ export function App() {
     try {
       const loaded = await loadPackage(path);
       const page: PageSettings = { ...A4_PAGE, ...(loaded.page ?? {}) };
+      if (!page.revisionAuthor?.trim()) page.revisionAuthor = sysAuthor;
       const threads = Array.isArray(loaded.comments?.threads) ? loaded.comments!.threads! : [];
       const next: DocumentPackage = {
         document: loaded.document ?? EMPTY_DOCUMENT,
@@ -145,6 +153,7 @@ export function App() {
     try {
       const loaded = await importDocx(path);
       const page: PageSettings = { ...A4_PAGE, ...(loaded.page ?? {}) };
+      if (!page.revisionAuthor?.trim()) page.revisionAuthor = sysAuthor;
       const threads = loaded.comments?.threads ?? [];
       const next: DocumentPackage = {
         document: loaded.document ?? EMPTY_DOCUMENT,
@@ -459,6 +468,17 @@ export function App() {
         outline: () => editorRef.current?.outline() ?? { count: 0, items: [], active: null, paneOpen: false },
         outlineJump: (ordinal: number) => editorRef.current?.outlineJump(ordinal) ?? false,
         outlineTogglePane: () => editorRef.current?.outlineTogglePane(),
+        revisions: () => editorRef.current?.revisions() ?? [],
+        revisionSummary: () => editorRef.current?.revisionSummary() ?? { insertions: 0, deletions: 0, authors: [], total: 0 },
+        revisionSetAuthor: (name: string) => editorRef.current?.revisionSetAuthor(name),
+        revisionTrackInsert: (text: string) => editorRef.current?.revisionTrackInsert(text) ?? false,
+        revisionMarkIns: () => editorRef.current?.revisionMarkIns() ?? false,
+        revisionMarkDel: () => editorRef.current?.revisionMarkDel() ?? false,
+        revisionAccept: (id: string) => editorRef.current?.revisionAccept(id) ?? false,
+        revisionReject: (id: string) => editorRef.current?.revisionReject(id) ?? false,
+        revisionAcceptAll: () => editorRef.current?.revisionAcceptAll() ?? false,
+        revisionRejectAll: () => editorRef.current?.revisionRejectAll() ?? false,
+        revisionJump: (id: string) => editorRef.current?.revisionJump(id) ?? false,
       },
       page: () => ({ ...documentRef.current.page }),
       setPage: (settings: PageSettings) => handlePageChange(settings),

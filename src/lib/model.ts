@@ -28,6 +28,8 @@ export type PageSettings = {
   pageNumberAlign: PageNumberAlign;
   showPageNumber: boolean;
   showRuler: boolean;
+  trackChanges: boolean;
+  revisionAuthor: string;
 };
 
 export type PaperPreset = { name: string; widthMm: number; heightMm: number };
@@ -89,6 +91,8 @@ export const A4_PAGE: PageSettings = {
   pageNumberAlign: "center",
   showPageNumber: true,
   showRuler: true,
+  trackChanges: false,
+  revisionAuthor: "",
 };
 
 export const EMPTY_DOCUMENT: JSONContent = {

@@ -118,6 +118,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "penna_validate_package" => validate(arguments),
         "penna_comments_list" => comments_list(arguments),
         "penna_outline" => outline(arguments),
+        "penna_revisions_list" => revisions_list(arguments),
         "penna_docx_import" => docx_import(arguments),
         "penna_docx_export" => docx_export(arguments),
         _ => Err(format!("未知工具：{name}")),
@@ -145,6 +146,16 @@ fn info(arguments: &Value) -> Result<Value, String> {
     let unresolved = threads
         .map(|items| items.iter().filter(|item| item.get("resolved").and_then(Value::as_bool) != Some(true)).count())
         .unwrap_or(0);
+    let revisions = collect_revisions(&package.document);
+    let insertions = revisions.iter().filter(|item| item.get("type").and_then(Value::as_str) == Some("ins")).count();
+    let deletions = revisions.iter().filter(|item| item.get("type").and_then(Value::as_str) == Some("del")).count();
+    let mut authors: Vec<String> = revisions
+        .iter()
+        .filter_map(|item| item.get("author").and_then(Value::as_str).map(str::to_string))
+        .filter(|name| !name.is_empty())
+        .collect();
+    authors.sort();
+    authors.dedup();
     let headers = package.page.as_ref().map(|page| {
         json!({
             "header": page.get("header").and_then(Value::as_str).unwrap_or(""),
@@ -167,6 +178,7 @@ fn info(arguments: &Value) -> Result<Value, String> {
         "tocItems": count_toc_items(&package.document),
         "comments": total_comments,
         "unresolvedComments": unresolved,
+        "revisions": { "insertions": insertions, "deletions": deletions, "authors": authors, "total": revisions.len() },
         "headers": headers,
     }))
 }
@@ -307,6 +319,62 @@ fn heading_text(map: &serde_json::Map<String, Value>) -> String {
         }
     }
     text
+}
+
+fn revisions_list(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let items = collect_revisions(&package.document);
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "count": items.len(),
+        "items": items,
+    }))
+}
+
+fn collect_revisions(value: &Value) -> Vec<Value> {
+    let mut items: Vec<Value> = Vec::new();
+    walk_revisions(value, &mut items);
+    items
+}
+
+fn walk_revisions(value: &Value, items: &mut Vec<Value>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("text") {
+                let text = map.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                if let Some(marks) = map.get("marks").and_then(Value::as_array) {
+                    for mark in marks {
+                        let kind = mark.get("type").and_then(Value::as_str).unwrap_or("");
+                        let (rev_type, tag) = match kind {
+                            "revisionIns" => ("ins", "revisionIns"),
+                            "revisionDel" => ("del", "revisionDel"),
+                            _ => continue,
+                        };
+                        let attrs = mark.get("attrs").unwrap_or(&Value::Null);
+                        items.push(json!({
+                            "id": attrs.get("id").and_then(Value::as_str).unwrap_or(""),
+                            "type": rev_type,
+                            "mark": tag,
+                            "author": attrs.get("author").and_then(Value::as_str).unwrap_or(""),
+                            "date": attrs.get("date").and_then(Value::as_str).unwrap_or(""),
+                            "text": text,
+                        }));
+                    }
+                }
+            }
+            if let Some(children) = map.get("content").and_then(Value::as_array) {
+                for child in children {
+                    walk_revisions(child, items);
+                }
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                walk_revisions(entry, items);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn docx_import(arguments: &Value) -> Result<Value, String> {
@@ -450,6 +518,15 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "penna_outline",
             "description": "读取文档标题大纲树：按正文顺序返回标题级别与文字；只读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_revisions_list",
+            "description": "列出文档中的修订记录：编号、类型（ins/del）、作者、时间与摘要文本；只读。",
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },

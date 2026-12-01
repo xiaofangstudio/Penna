@@ -66,6 +66,12 @@ export async function exportDocx(path: string, document: JSONContent, page: Page
   return invoke<DocxExport>("docx_export", { path, document, page });
 }
 
+export async function getSystemUsername(): Promise<string> {
+  if (!isTauri()) return "本地用户";
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("system_username");
+}
+
 export async function pickDocxOpenPath(): Promise<string | null> {
   if (!isTauri()) return null;
   const { open } = await import("@tauri-apps/plugin-dialog");

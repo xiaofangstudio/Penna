@@ -17,4 +17,5 @@ tmp-e2e/
 
 # ---- 无头浏览器缓存（体积巨大，不入库） ----
 review-*/edge-headless/
+review-*/edge-headless*/
 
