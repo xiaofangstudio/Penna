@@ -1,0 +1,23 @@
+PASS 欢迎页版本字符串 1.7.0 — v1.7.0
+PASS 存在设计页签
+PASS 设计页签含水印/页面边框/页面颜色/主题组 — ["水印","页面边框","页面颜色","主题"]
+PASS 页面设置回填水印 — {"paper":"A4","widthMm":210,"heightMm":297,"marginTopMm":20,"marginBottomMm":20,"marginLeftMm":25,"marginRightMm":25,"header":"","footer":"第 {page} 页 / 共 {pages} 页","footerMode":"both","headerFirst":false,"firstHeader":"","evenOdd":false,"evenHeader":"","pageNumberAlign":"center","showPageNumber":true,"showRuler":true,"trackChanges":false,"revisionAuthor":"ASUS","watermark":"机密","watermarkColor":"#b42318","watermarkOpacity":40,"watermarkTiled":true,"pageBorder":"double","pageBorderWidth":2,"pageBorderColor":"#b42318","pageColor":"#fff7e6","theme":"warm"}
+PASS 页面设置回填双线边框与页面颜色 — double/#fff7e6
+PASS 设计 docx 导出 — D:\20533\deskbox\fangwork\Papyra\Penna\review-1.7\1.7-design.docx
+PASS document.xml 含页面背景 w:background — <w:background w:color="FFF7E6"/>
+PASS document.xml 含双线页面边框 — <w:pgBorders w:offsetFrom="page"><w:top w:val="double" w:sz="16" w:space="24" w:color="B42318"/><w:left w:val="double" w:sz="16" w:space="24" w:color="B42318"/><w:bottom w:val="double" w:sz="16" w:space="24" w:color="B42318"/><w:rig
+PASS 页眉含 VML 水印文本 — word/header1.xml
+PASS 水印带颜色与透明度 — ok
+PASS Content_Types 注册 header
+PASS 存在邮件页签
+PASS 打开发件人面板
+PASS 邮件面板有 CSV 文件输入
+PASS 解析出姓名/公司/职务三个字段 — ["«姓名»","«公司»","«职务»"]
+PASS 预览替换为第一条收件人 — 尊敬的张三，您好：感谢您对星河科技的支持，特此通知。
+PASS 批量生成 2 份 docx — ["未命名文档-01-张三.docx","未命名文档-02-李四.docx"]
+PASS 第一份含张三且无 «姓名» 占位 — 未命名文档-01-张三.docx
+PASS 第二份含引号内逗号公司名 — 未命名文档-02-李四.docx
+PASS 三处 exe 为 1.7.0 — ["1.7.0","1.7.0","1.7.0"]
+PASS 三处 exe 哈希一致 — ["C3F3F3EDDA2C7D63FBD2DC41B8BAE21FEE5EEF764EA6155249B0C9A2F55A275B","C3F3F3EDDA2C7D63FBD2DC41B8BAE21FEE5EEF764EA6155249B0C9A2F55A275B","C3F3F3EDDA2C7D63FBD2DC41B8BAE21FEE5EEF764EA6155249B0C9A2F55A275B"]
+PASS 安装包存在 — D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_1.7.0_x64-setup.exe
+PASS 控制台 0 错误

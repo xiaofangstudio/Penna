@@ -624,6 +624,46 @@ NSIS 静默安装 `/S /D=...\install-smoke` 退出码 0；安装后 `penna.exe` 
 
 *小方工作室 · Penna · 构建与验收 · 1.5.0 · 2026-11-30*
 
+## 十五 1.6.0 格式修订 / 段落标记 / 内置样式 / 分节构建验收（1.6.0）
+
+### 15.1 版本与构建
+
+- 版本同步：`package.json`、`package-lock.json`（根与 packages[""]；依赖内 1.4.0 为 loose-envify 等第三方版本不动）、`src-tauri/Cargo.toml`、`Cargo.lock` 的 `name = "penna"`、`tauri.conf.json` 全部从 `1.5.0` 改为 `1.6.0`；欢迎页版本随 `package.json` 自动更新；MCP `serverInfo.version` 随 `CARGO_PKG_VERSION` 自动变为 1.6.0。
+- 构建前关闭正在运行的 `penna.exe`，`$env:CARGO_BUILD_JOBS=2`；CDP 端口 9462（release app），release 启动需 `WEBVIEW2_USER_DATA_FOLDER` 与 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9462`。
+
+### 15.2 功能边界
+
+- **字符格式变更修订（`w:rPrChange`）**：修订开启时，setFontSize / setBold / setColor / setFontFamily 等格式命令不直接改格式，先快照旧格式快照，再应用新格式并挂 `RevisionFormat` Mark；接受 = 剥离标记留新格式，拒绝 = 回滚旧格式快照。codec 落盘：run 外层 `w:rPr` 为新格式，内层 `w:rPrChange` 携带旧 `w:rPr`；导入还原旧快照。
+- **段落标记块级修订**：Enter 拆分时段落标记标插入修订（`pPr/rPr/w:ins`）；段落可标删除修订（`pPr/rPr/w:del`）。接受删除修订移除整段，拒绝清标记保留段落；接受 / 拒绝与字符修订同走单条事务、一次历史。段落级持久化属性（`revIns` / `revDel` / `styleId` / `sectionBreak`）由 `DocRevisionAttrs` 全局属性 Extension 在 paragraph / heading 上声明，避免被 ProseMirror 丢弃。
+- **真内置段落样式**：`styles.xml` 补全 Normal、Heading1–3、Quote、ListParagraph（name / basedOn / next / qFormat / pPr / rPr）；段落 `styleId` 导出写 `w:pStyle`，导入读回；样式面板可套用内置样式，"更新样式以匹配所选"走既有 customStyle 回写链路并刷新同类段落。
+- **分节符**：多 `<w:sectPr>`——前节嵌在段落 `pPr` 末尾（embedded sectPr），末节在 `body`；连续 / 下一页；各节独立 header/footer 引用与 `w:pgNumType w:start` 页码起点；导入回读分节类型与页码起点。
+- **MCP**：`penna_info` 增 `styles`（id / name / paragraphs）与 `sections`（节数）摘要；新增只读工具 `penna_styles_list`。
+- **窄窗口自适应**：≤1000px 功能区分组收缩——大按钮降图标、隐藏文字标签（保留 title）、分隔线收窄；页签为可横向滑动胶囊行并隐藏滚动条；窄宽隐藏右侧品牌字、收起导航大纲窗格，无文档级横向溢出。
+- **本期未做**：分节独立页眉页脚复用默认引用，尚未为每节生成独立 headerN / footerN 部件与独立 rels；跨整段删除的段落标记合并 / 拆回语义、字符级样式继承链未完整建模。
+
+### 15.3 验收命令与结果
+
+- `npm run build`：`tsc` 0 错误。
+- `cargo test`：16 passed / 0 failed（含格式修订、段落标记、内置样式与分节 XML round-trip 单测）。
+- `node scripts/e2e-1.6.mjs`：52 PASS / 0 FAIL，覆盖格式修订快照与接受 / 拒绝、段落标记、内置样式套用与 `w:pStyle` 回读、分节导出与回读、Word COM 分节数 / 段落数 / 逐节页眉文本 / 段落样式名、MCP 样式与节摘要、四处 exe FileVersion 与哈希一致、控制台 0 错误。
+- 原生 Word COM 重开：`Sections.Count = 2`、`Paragraphs.Count = 3`，逐节页眉文本与段落样式名可读。
+- 回归：`e2e-m0 / m1 / format-e2e / m2 / m3 / m4 / m5 / m6 / m7-style`、`e2e-1.0 / 1.3 / 1.4`、`e2e-image-transform` 退出码 0；`mcp-smoke` PASS（serverInfo.version 1.6.0，10 工具，styles / sections 摘要回读）。
+- 截图 `review-1.6/`：欢迎页与编辑器，1600×1000 与 900×760 两套共 4 张。
+
+### 15.4 产物
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `Penna.exe` | 4,326,400 B | `80ED76F4B89CB4A8BD9272D7E46C278A2DCDADA33F02FF81F0FE43D91DE5DF2E` |
+| `Penna_1.6.0_x64-setup.exe` | 1,582,146 B | `38DA361827C34D82FEB8E9B9D67F9C70ED7CA291E691894CD84EF1DC9CC6416A` |
+| `Penna-1.6.0-portable-win64.zip` | 1,902,042 B | `9542116D1982B73968D6A8D8B2276DAEFEF6D4158C1C9A1EB25342AAE6441F0B` |
+
+- 四处 exe（release exe / 产品目录 `Penna\Penna.exe` / 套件根 `Papyra\Penna.exe` / 便携包内 `Penna.exe`）FileVersion 与 ProductVersion 均 `1.6.0`，SHA-256 一致为 `80ED76F4…E5DF2E`。
+- 便携版含 `Penna.exe`、`LICENSE`、`release-1.6.0.sha256`、`release-notes-penna-1.6.0.md`；包内 sha 只列 exe + setup。安装包静默安装到 `review-1.6\install-smoke`，退出码 0，文件版本 1.6.0；卸载退出码 0，目录删除，HKCU 无残留。安装版落盘 exe 因 NSIS 写入 bundle 信息，哈希为 `F5357A8F468D28C657222FC4C130E78E9CDF6CD20A09E9472C47394419E813A2`，与便携版不同（属正常）。
+- 四件（`Penna_1.6.0_x64-setup.exe` / `Penna-1.6.0-portable-win64.zip` / `release-1.6.0.sha256` / `release-notes-penna-1.6.0.md`）在产品目录 `Penna\` 与套件根 `Papyra\` 各放一份；setup 三处哈希一致，zip、sha256、notes 两处副本哈希一致。
+
+*小方工作室 · Penna · 构建与验收 · 1.6.0 · 2026-12-04*
+
 
 
 

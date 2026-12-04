@@ -38,8 +38,9 @@ import { FindReplacePanel } from "./FindReplacePanel";
 import { StylePanel } from "./StylePanel";
 import { ReferencePanel } from "./ReferencePanel";
 import { OutlinePane, type OutlineItem } from "./OutlinePane";
-import { RevisionIns, RevisionDel, RevisionTracking, listRevisions, acceptRevision, rejectRevision, acceptAllRevisions, rejectAllRevisions, jumpRevision, markSelectionIns, markSelectionDel, insertTrackedParagraph, revisionSummary as summarizeRevisions, type RevisionItem } from "../editor/DocRevision";
+import { RevisionIns, RevisionDel, RevisionFormat, RevisionTracking, DocRevisionAttrs, listRevisions, acceptRevision, rejectRevision, acceptAllRevisions, rejectAllRevisions, jumpRevision, markSelectionIns, markSelectionDel, insertTrackedParagraph, applyTrackedFormat, annotateParagraphMark, revisionSummary as summarizeRevisions, type RevisionItem, type FormatSnapshot } from "../editor/DocRevision";
 import { RevisionsPanel } from "./RevisionsPanel";
+import { MailMergePanel } from "./MailMergePanel";
 import { Icon } from "./Icons";
 
 export type EditorHandle = {
@@ -82,6 +83,10 @@ export type EditorHandle = {
   revisionAcceptAll: () => boolean;
   revisionRejectAll: () => boolean;
   revisionJump: (id: string) => boolean;
+  revisionFormatChange: (patch: Partial<FormatSnapshot>) => boolean;
+  revisionMarkPara: (kind: "ins" | "del") => boolean;
+  applyStyle: (styleId: string) => boolean;
+  insertSection: (kind: "nextPage" | "continuous", pgNumStart?: number) => boolean;
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -123,8 +128,16 @@ const STYLE_OPTIONS = [
   { label: "代码块", detail: "等宽 · 浅灰底", level: -2 },
 ];
 
-const RIBBON_TABS = ["开始", "插入", "布局", "引用", "审阅", "视图", "导出"] as const;
+const RIBBON_TABS = ["开始", "插入", "设计", "布局", "引用", "邮件", "审阅", "视图", "导出"] as const;
 type RibbonTab = (typeof RIBBON_TABS)[number];
+
+function topLevelOffset(editor: any, pos: number): number | null {
+  let found: number | null = null;
+  editor.state.doc.forEach((node: any, offset: number) => {
+    if (found === null && pos >= offset && pos <= offset + node.nodeSize) found = offset;
+  });
+  return found;
+}
 
 function RibbonGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -208,6 +221,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [findOpen, setFindOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [revisionOpen, setRevisionOpen] = useState(false);
+  const [mailOpen, setMailOpen] = useState(false);
+  const [designNotice, setDesignNotice] = useState("");
   const [activeComment, setActiveComment] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [imageBusy, setImageBusy] = useState(false);
@@ -239,6 +254,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       DocStyled,
+      DocRevisionAttrs,
       Table.configure({ resizable: true, allowTableNodeSelection: true }),
       TableRow,
       TableHeader,
@@ -248,6 +264,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       DocComment,
       RevisionIns,
       RevisionDel,
+      RevisionFormat,
       RevisionTracking,
       FootnoteRef,
       FootnoteList,
@@ -675,6 +692,30 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     revisionAcceptAll: () => (editor ? acceptAllRevisions(editor) : false),
     revisionRejectAll: () => (editor ? rejectAllRevisions(editor) : false),
     revisionJump: (id: string) => (editor ? jumpRevision(editor, id) : false),
+    revisionFormatChange: (patch) => (editor ? applyTrackedFormat(editor, currentAuthor(), patch) : false),
+    revisionMarkPara: (kind) => (editor ? annotateParagraphMark(editor, kind, currentAuthor()) : false),
+    applyStyle: (styleId) => {
+      if (!editor) return false;
+      const offset = topLevelOffset(editor, editor.state.selection.from);
+      if (offset === null) return false;
+      const node = editor.state.doc.nodeAt(offset);
+      if (!node) return false;
+      const attrs = { ...node.attrs, styleId };
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(offset, undefined, attrs));
+      return true;
+    },
+    insertSection: (kind, pgNumStart) => {
+      if (!editor) return false;
+      const offset = topLevelOffset(editor, editor.state.selection.from);
+      if (offset === null) return false;
+      const node = editor.state.doc.nodeAt(offset);
+      if (!node) return false;
+      const sb: Record<string, unknown> = { type: kind };
+      if (pgNumStart != null) sb.pgNumStart = pgNumStart;
+      const attrs = { ...node.attrs, sectionBreak: sb };
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(offset, undefined, attrs));
+      return true;
+    },
   }));
 
   const repaginate = useCallback(() => {
@@ -872,6 +913,24 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     applyBlockStyle(editor, style);
     setActiveStyleId(style.id);
     setStyleOpen(false);
+  };
+
+  const applyBuiltinStyle = (styleId: string) => {
+    if (!editor) return;
+    const offset = topLevelOffset(editor, editor.state.selection.from);
+    if (offset === null) return;
+    const node = editor.state.doc.nodeAt(offset);
+    if (!node) return;
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(offset, undefined, { ...node.attrs, styleId }));
+  };
+
+  const insertSectionAt = (kind: "nextPage" | "continuous") => {
+    if (!editor) return;
+    const offset = topLevelOffset(editor, editor.state.selection.from);
+    if (offset === null) return;
+    const node = editor.state.doc.nodeAt(offset);
+    if (!node) return;
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(offset, undefined, { ...node.attrs, sectionBreak: { type: kind } }));
   };
 
   const editStyle = (style: BlockStyle) => {
@@ -1152,7 +1211,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         <div className={`doc-ribbon${ribbonTab === "开始" ? " is-home" : ""}`}>
           {ribbonTab === "开始" ? (
             <div className="home-ribbon">
-              <FormatBar editor={editor} revision={tick} onImage={() => fileRef.current?.click()} />
+              <FormatBar editor={editor} revision={tick} onImage={() => fileRef.current?.click()} track={page.trackChanges !== false} onTrackFormat={(patch) => editor && applyTrackedFormat(editor, currentAuthor(), patch)} />
               <RibbonGroup label="段落">
                 <RibbonButton icon={<Icon name="list" />} label="项目符号" onClick={() => editor?.chain().focus().toggleBulletList().run()} />
                 <RibbonButton icon={<Icon name="ordered" />} label="编号" onClick={() => editor?.chain().focus().toggleOrderedList().run()} />
@@ -1162,6 +1221,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 {STYLE_OPTIONS.slice(0, 3).map((style) => (
                   <RibbonChoice key={style.label} label={style.label} onClick={() => changeStyle(style.level)} />
                 ))}
+                <RibbonChoice label="引用" onClick={() => applyBuiltinStyle("Quote")} />
+                <RibbonChoice label="列表段落" onClick={() => applyBuiltinStyle("ListParagraph")} />
               </RibbonGroup>
               <RibbonGroup label="文档部件">
                 <RibbonButton icon={<Icon name="toc" />} label="目录" onClick={handleToc} />
@@ -1191,6 +1252,138 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             </>
           ) : null}
 
+          {ribbonTab === "设计" ? (
+            <>
+              <RibbonGroup label="水印">
+                <div className="rb-stack horizontal">
+                  <input
+                    className="rb-text-input"
+                    value={page.watermark}
+                    placeholder="水印文字"
+                    aria-label="水印文字"
+                    onChange={(event) => props.onPageChange({ ...page, watermark: event.target.value })}
+                  />
+                  {["机密", "草稿", "内部资料"].map((text) => (
+                    <RibbonChoice key={text} label={text} active={page.watermark === text} onClick={() => props.onPageChange({ ...page, watermark: text })} />
+                  ))}
+                  <RibbonChoice label="清除" onClick={() => props.onPageChange({ ...page, watermark: "" })} />
+                </div>
+                <div className="rb-stack horizontal">
+                  <input
+                    className="rb-color"
+                    type="color"
+                    value={page.watermarkColor || "#c0c0c0"}
+                    aria-label="水印颜色"
+                    onChange={(event) => props.onPageChange({ ...page, watermarkColor: event.target.value })}
+                  />
+                  <label className="rb-range-label">
+                    透明度
+                    <input
+                      type="range"
+                      min={10}
+                      max={90}
+                      value={page.watermarkOpacity ?? 50}
+                      onChange={(event) => props.onPageChange({ ...page, watermarkOpacity: Number(event.target.value) })}
+                    />
+                    <b>{page.watermarkOpacity ?? 50}%</b>
+                  </label>
+                  <RibbonChoice label="平铺" active={page.watermarkTiled} onClick={() => props.onPageChange({ ...page, watermarkTiled: !page.watermarkTiled })} />
+                </div>
+              </RibbonGroup>
+              <RibbonGroup label="页面边框">
+                <div className="rb-stack horizontal">
+                  {(["none", "box", "shadow", "double"] as const).map((kind) => (
+                    <RibbonChoice
+                      key={kind}
+                      label={{ none: "无", box: "方框", shadow: "阴影", double: "双线" }[kind]}
+                      active={page.pageBorder === kind}
+                      onClick={() => props.onPageChange({ ...page, pageBorder: kind })}
+                    />
+                  ))}
+                </div>
+                <div className="rb-stack horizontal">
+                  <label className="rb-range-label">
+                    粗细
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={6}
+                      step={0.5}
+                      value={page.pageBorderWidth ?? 1}
+                      onChange={(event) => props.onPageChange({ ...page, pageBorderWidth: Number(event.target.value) || 1 })}
+                    />
+                    pt
+                  </label>
+                  <input
+                    className="rb-color"
+                    type="color"
+                    value={page.pageBorderColor || "#808080"}
+                    aria-label="边框颜色"
+                    onChange={(event) => props.onPageChange({ ...page, pageBorderColor: event.target.value })}
+                  />
+                </div>
+              </RibbonGroup>
+              <RibbonGroup label="页面颜色">
+                <div className="rb-stack horizontal">
+                  <input
+                    className="rb-color"
+                    type="color"
+                    value={page.pageColor || "#ffffff"}
+                    aria-label="页面颜色"
+                    onChange={(event) => props.onPageChange({ ...page, pageColor: event.target.value })}
+                  />
+                  <RibbonChoice label="无颜色" onClick={() => props.onPageChange({ ...page, pageColor: "" })} />
+                </div>
+              </RibbonGroup>
+              <RibbonGroup label="主题">
+                <div className="rb-stack horizontal">
+                  {[
+                    { id: "classic", label: "经典" },
+                    { id: "modern", label: "现代" },
+                    { id: "warm", label: "暖纸" },
+                    { id: "mono", label: "素墨" },
+                  ].map((theme) => (
+                    <RibbonChoice
+                      key={theme.id}
+                      label={theme.label}
+                      active={page.theme === theme.id}
+                      onClick={() => {
+                        const preset: Record<string, { color: string; border: string }> = {
+                          classic: { color: "#f7f4ee", border: "#9a8f80" },
+                          modern: { color: "#f4f7fb", border: "#7a8fa6" },
+                          warm: { color: "#fbf3e4", border: "#c49a6c" },
+                          mono: { color: "#f4f4f4", border: "#8a8a8a" },
+                        };
+                        props.onPageChange({ ...page, theme: theme.id, pageColor: preset[theme.id].color, pageBorderColor: preset[theme.id].border, pageBorder: page.pageBorder === "none" ? "box" : page.pageBorder });
+                        setDesignNotice(`已应用${theme.label}主题`);
+                        window.setTimeout(() => setDesignNotice(""), 1800);
+                      }}
+                    />
+                  ))}
+                </div>
+              </RibbonGroup>
+              {designNotice ? <div className="rb-note">{designNotice}</div> : null}
+            </>
+          ) : null}
+
+          {ribbonTab === "邮件" ? (
+            <>
+              <RibbonGroup label="邮件合并">
+                <RibbonButton icon={<Icon name="folder" />} label="选择收件人" onClick={() => setMailOpen(true)} active={mailOpen} />
+                <RibbonButton icon={<Icon name="toc" />} label="插入合并域" onClick={() => setMailOpen(true)} />
+                <RibbonButton icon={<Icon name="search" />} label="预览结果" onClick={() => setMailOpen(true)} />
+                <RibbonButton icon={<Icon name="file" />} label="完成并合并" onClick={() => setMailOpen(true)} />
+              </RibbonGroup>
+              <RibbonGroup label="合并说明">
+                <div className="rb-stats wide">
+                  <span>CSV 收件人</span>
+                  <span>«字段» 占位</span>
+                  <span>逐行导出 docx</span>
+                </div>
+              </RibbonGroup>
+            </>
+          ) : null}
+
           {ribbonTab === "布局" ? (
             <>
               <RibbonGroup label="纸张">
@@ -1212,6 +1405,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 <RibbonButton icon={<Icon name="toc" />} label="页眉页脚" onClick={() => setPageOpen(true)} active={pageOpen} />
                 <RibbonButton icon={<Icon name="pen" />} label="标尺" onClick={() => props.onPageChange({ ...page, showRuler: !page.showRuler })} active={page.showRuler !== false} />
                 <RibbonButton icon={<Icon name="file" />} label="页码" onClick={() => props.onPageChange({ ...page, footerMode: page.footerMode === "none" ? "both" : "none", showPageNumber: page.footerMode !== "none" })} active={page.footerMode !== "none"} />
+              </RibbonGroup>
+              <RibbonGroup label="分节">
+                <RibbonButton icon={<Icon name="page" />} label="下一页分节" onClick={() => insertSectionAt("nextPage")} />
+                <RibbonButton icon={<Icon name="file" />} label="连续分节" onClick={() => insertSectionAt("continuous")} />
               </RibbonGroup>
             </>
           ) : null}
@@ -1348,7 +1545,34 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           ) : null}
           {Array.from({ length: pages }).map((_, index) => (
             <div key={`card-${index}`}>
-              <div className="page-card" style={{ top: index * stride, height: metrics.pageHeight }} />
+              <div
+                className="page-card"
+                style={{
+                  top: index * stride,
+                  height: metrics.pageHeight,
+                  width: metrics.pageWidth,
+                  background: page.pageColor || undefined,
+                  border: page.pageBorder === "none" ? undefined : `${page.pageBorderWidth || 1}pt ${page.pageBorder === "double" ? "double" : "solid"} ${page.pageBorderColor || "#808080"}`,
+                  boxShadow: page.pageBorder === "shadow" ? `0 0 0 1pt ${page.pageBorderColor || "#808080"}, 6px 6px 10px rgba(0,0,0,.18)` : undefined,
+                }}
+              />
+              {page.watermark ? (
+                <div
+                  className={`page-watermark${page.watermarkTiled ? " tiled" : ""}`}
+                  style={{
+                    top: index * stride,
+                    height: metrics.pageHeight,
+                    width: metrics.pageWidth,
+                    color: page.watermarkColor || "#c0c0c0",
+                    opacity: (page.watermarkOpacity ?? 50) / 100,
+                  }}
+                  aria-hidden="true"
+                >
+                  {page.watermarkTiled
+                    ? Array.from({ length: 6 }).map((_, tile) => <span key={tile}>{page.watermark}</span>)
+                    : <span>{page.watermark}</span>}
+                </div>
+              ) : null}
               {page.showRuler !== false ? (
                 <div className="ruler ruler-v" style={{ top: index * stride, height: metrics.pageHeight }} aria-hidden="true">
                   <span className="ruler-band" style={{ top: 0, height: metrics.marginY }} />
@@ -1471,6 +1695,16 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             setTick((value) => value + 1);
           }}
           onInsertCrossRef={(id) => (editor ? withReferenceChange(() => insertCrossRef(editor, id)) : false)}
+        />
+      ) : null}
+      {mailOpen ? (
+        <MailMergePanel
+          editor={editor}
+          document={editor ? editor.getJSON() : initialDocument}
+          page={page}
+          title={title}
+          onClose={() => setMailOpen(false)}
+          onMerged={(count) => setTocNotice(`邮件合并完成：已生成 ${count} 份 docx`)}
         />
       ) : null}
       {findOpen ? <FindReplacePanel editor={editor} onClose={() => setFindOpen(false)} /> : null}

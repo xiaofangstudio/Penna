@@ -119,6 +119,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "penna_comments_list" => comments_list(arguments),
         "penna_outline" => outline(arguments),
         "penna_revisions_list" => revisions_list(arguments),
+        "penna_styles_list" => styles_list(arguments),
         "penna_docx_import" => docx_import(arguments),
         "penna_docx_export" => docx_export(arguments),
         _ => Err(format!("未知工具：{name}")),
@@ -179,6 +180,8 @@ fn info(arguments: &Value) -> Result<Value, String> {
         "comments": total_comments,
         "unresolvedComments": unresolved,
         "revisions": { "insertions": insertions, "deletions": deletions, "authors": authors, "total": revisions.len() },
+        "styles": collect_styles(&package.document),
+        "sections": count_sections(&package.document),
         "headers": headers,
     }))
 }
@@ -331,10 +334,113 @@ fn revisions_list(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+fn styles_list(arguments: &Value) -> Result<Value, String> {
+    let package = read_package(&path_argument(arguments)?)?;
+    let styles = collect_styles(&package.document);
+    Ok(json!({
+        "path": package.path.to_string_lossy(),
+        "count": styles.len(),
+        "styles": styles,
+    }))
+}
+
 fn collect_revisions(value: &Value) -> Vec<Value> {
     let mut items: Vec<Value> = Vec::new();
     walk_revisions(value, &mut items);
     items
+}
+
+fn style_name(id: &str) -> &'static str {
+    match id {
+        "Normal" => "正文",
+        "Heading1" => "标题 1",
+        "Heading2" => "标题 2",
+        "Heading3" => "标题 3",
+        "Heading4" => "标题 4",
+        "Heading5" => "标题 5",
+        "Heading6" => "标题 6",
+        "Quote" => "引用",
+        "ListParagraph" => "列表段落",
+        _ => "自定义",
+    }
+}
+
+fn resolve_style_id(node: &Value) -> String {
+    let kind = node.get("type").and_then(Value::as_str).unwrap_or("paragraph");
+    let attrs = node.get("attrs").unwrap_or(&Value::Null);
+    if kind == "heading" {
+        let level = attrs.get("level").and_then(Value::as_u64).unwrap_or(1).clamp(1, 6);
+        return format!("Heading{level}");
+    }
+    attrs
+        .get("styleId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "Normal".to_string())
+}
+
+fn walk_styles(value: &Value, counts: &mut std::collections::HashMap<String, u32>) {
+    match value {
+        Value::Object(map) => {
+            let kind = map.get("type").and_then(Value::as_str);
+            if let Some("paragraph") | Some("heading") = kind {
+                let id = resolve_style_id(value);
+                *counts.entry(id).or_insert(0) += 1;
+            }
+            if let Some(children) = map.get("content").and_then(Value::as_array) {
+                for child in children {
+                    walk_styles(child, counts);
+                }
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                walk_styles(entry, counts);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_styles(document: &Value) -> Vec<Value> {
+    let mut counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    walk_styles(document, &mut counts);
+    let mut styles: Vec<Value> = counts
+        .iter()
+        .map(|(id, count)| {
+            json!({ "id": id, "name": style_name(id), "paragraphs": count })
+        })
+        .collect();
+    styles.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    styles
+}
+
+fn count_sections(document: &Value) -> u32 {
+    let mut breaks = 0u32;
+    walk_section_breaks(document, &mut breaks);
+    breaks.saturating_add(1)
+}
+
+fn walk_section_breaks(value: &Value, count: &mut u32) {
+    match value {
+        Value::Object(map) => {
+            if map.get("attrs").and_then(|a| a.get("sectionBreak")).is_some() {
+                *count += 1;
+            }
+            if let Some(children) = map.get("content").and_then(Value::as_array) {
+                for child in children {
+                    walk_section_breaks(child, count);
+                }
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                walk_section_breaks(entry, count);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn walk_revisions(value: &Value, items: &mut Vec<Value>) {
@@ -527,6 +633,15 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "penna_revisions_list",
             "description": "列出文档中的修订记录：编号、类型（ins/del）、作者、时间与摘要文本；只读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "penna_styles_list",
+            "description": "列出文档使用的段落样式：样式 id、中文名与使用段落数；只读。",
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "本机绝对路径，指向 .docx 或 .txt 文件" } },

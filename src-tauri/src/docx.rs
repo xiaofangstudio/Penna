@@ -282,8 +282,36 @@ fn text_value(text: &str, marks: &[Value]) -> Value {
     Value::Object(map)
 }
 
+fn parse_format_revision(run: Node) -> Option<Value> {
+    let props = find_child(run, "rPr")?;
+    let change = find_child(props, "rPrChange")?;
+    let id = change.attribute((W_NS, "id")).unwrap_or("0").to_string();
+    let author = change.attribute((W_NS, "author")).unwrap_or("").to_string();
+    let date = change.attribute((W_NS, "date")).unwrap_or("").to_string();
+    let old_props = find_child(change, "rPr");
+    let old = match old_props {
+        Some(old_props) => {
+            let bold = old_props.children().any(|node| node.has_tag_name((W_NS, "b")) && !flag_off(node));
+            let color = find_child(old_props, "color").and_then(val).map(|value| format!("#{value}"));
+            let font_family = find_child(old_props, "rFonts")
+                .and_then(|node| node.attribute((W_NS, "eastAsia")).or_else(|| node.attribute((W_NS, "ascii"))))
+                .map(|value| value.to_string());
+            let font_size = find_child(old_props, "sz").and_then(val).and_then(|value| value.parse::<f32>().ok()).map(|half| format!("{}pt", half / 2.0));
+            json!({ "bold": bold, "color": color, "fontFamily": font_family, "fontSize": font_size })
+        }
+        None => json!({}),
+    };
+    Some(json!({
+        "type": "revisionFormat",
+        "attrs": { "id": id, "author": author, "date": date, "dateMs": chrono_parse_ms(&date), "old": old }
+    }))
+}
+
 fn parse_run(run: Node, rels: &HashMap<String, Relationship>, media: &HashMap<String, Vec<u8>>, warnings: &mut Vec<Degradation>) -> Vec<Value> {
-    let marks = paragraph_marks(run);
+    let mut marks = paragraph_marks(run);
+    if let Some(format_mark) = parse_format_revision(run) {
+        marks.push(format_mark);
+    }
     let mut nodes = Vec::new();
     let mut buffer = String::new();
     for child in run.children().filter(Node::is_element) {
@@ -450,6 +478,42 @@ fn paragraph_align(paragraph: Node) -> Option<String> {
     .into())
 }
 
+fn parse_paragraph_mark(paragraph: Node) -> Option<(&'static str, Value)> {
+    let props = find_child(paragraph, "pPr")?;
+    let rpr = find_child(props, "rPr")?;
+    for child in rpr.children().filter(Node::is_element) {
+        let key = if child.has_tag_name((W_NS, "ins")) {
+            "revIns"
+        } else if child.has_tag_name((W_NS, "del")) {
+            "revDel"
+        } else {
+            continue;
+        };
+        let id = child.attribute((W_NS, "id")).unwrap_or("0").to_string();
+        let author = child.attribute((W_NS, "author")).unwrap_or("").to_string();
+        let date = child.attribute((W_NS, "date")).unwrap_or("").to_string();
+        let rev = json!({ "id": id, "author": author, "date": date, "dateMs": chrono_parse_ms(&date) });
+        return Some((key, rev));
+    }
+    None
+}
+
+fn parse_section_break(paragraph: Node) -> Option<Value> {
+    let props = find_child(paragraph, "pPr")?;
+    let sect = find_child(props, "sectPr")?;
+    let continuous = sect.children().any(|node| {
+        node.has_tag_name((W_NS, "type")) && val(node).map(|v| v == "continuous").unwrap_or(false)
+    });
+    let kind = if continuous { "continuous" } else { "nextPage" };
+    let mut sb = json!({ "type": kind });
+    if let Some(pg) = find_child(sect, "pgNumType") {
+        if let Some(start) = pg.attribute((W_NS, "start")).and_then(|v| v.parse::<u64>().ok()) {
+            sb["pgNumStart"] = json!(start);
+        }
+    }
+    Some(sb)
+}
+
 fn parse_paragraph(
     paragraph: Node,
     rels: &HashMap<String, Relationship>,
@@ -478,12 +542,27 @@ fn parse_paragraph(
         }
     }
     let mut attrs = Map::new();
+    if let Some((key, rev)) = parse_paragraph_mark(paragraph) {
+        attrs.insert(key.into(), rev);
+    }
+    let pstyle = find_child(paragraph, "pPr")
+        .and_then(|props| find_child(props, "pStyle"))
+        .and_then(val)
+        .map(|value| value.to_string());
+    if let Some(sect) = parse_section_break(paragraph) {
+        attrs.insert("sectionBreak".into(), sect);
+    }
     if let Some(level) = heading_level(paragraph) {
         attrs.insert("level".into(), json!(level));
         attrs.insert("textAlign".into(), json!(paragraph_align(paragraph)));
         return Some(json!({ "type": "heading", "attrs": attrs, "content": content }));
     }
     attrs.insert("textAlign".into(), json!(paragraph_align(paragraph)));
+    if let Some(ps) = pstyle {
+        if ps != "Normal" {
+            attrs.insert("styleId".into(), json!(ps));
+        }
+    }
     Some(json!({ "type": "paragraph", "attrs": attrs, "content": content }))
 }
 
@@ -828,8 +907,15 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     let content = document.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
     render_blocks(content, &mut ctx);
     let body = format!("<w:body>{}{}</w:body>", ctx.body, section_xml(page, true));
+    let background = page
+        .get("pageColor")
+        .and_then(Value::as_str)
+        .map(|value| value.trim().trim_start_matches('#'))
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("<w:background w:color=\"{}\"/>", value.to_uppercase()))
+        .unwrap_or_default();
     let document_xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"{WP_NS}\" xmlns:a=\"{A_NS}\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{body}</w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"{WP_NS}\" xmlns:a=\"{A_NS}\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{background}{body}</w:document>"
     );
     let header = page.get("header").and_then(Value::as_str).unwrap_or("").trim();
     let footer = page.get("footer").and_then(Value::as_str).unwrap_or("").trim();
@@ -845,7 +931,7 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     let first_header = page.get("firstHeader").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let even_odd = page.get("evenOdd").and_then(Value::as_bool).unwrap_or(false);
     let even_header = page.get("evenHeader").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let has_default_header = !header.is_empty();
+    let has_default_header = !header.is_empty() || !watermark_text(page).is_empty();
     let has_first_header = header_first && !first_header.is_empty();
     let has_even_header = even_odd && !even_header.is_empty();
     let has_footer = footer_mode != "none" && (!footer_text.is_empty() || show_page);
@@ -870,9 +956,9 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
         extra,
         ctx.rels.join("")
     );
-    let header_xml = has_default_header.then(|| header_part(&header, align_value(page.get("pageNumberAlign").and_then(Value::as_str))));
-    let first_header_xml = has_first_header.then(|| header_part(&first_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str))));
-    let even_header_xml = has_even_header.then(|| header_part(&even_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str))));
+    let header_xml = has_default_header.then(|| header_part(&header, align_value(page.get("pageNumberAlign").and_then(Value::as_str)), page));
+    let first_header_xml = has_first_header.then(|| header_part(&first_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str)), page));
+    let even_header_xml = has_even_header.then(|| header_part(&even_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str)), page));
     let footer_xml = has_footer.then(|| format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:ftr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{}\"/></w:pPr>{}</w:p></w:ftr>",
         align_value(page.get("pageNumberAlign").and_then(Value::as_str)),
@@ -931,11 +1017,37 @@ fn document_title(document: &Value) -> String {
     crate::extract_text(document).lines().next().unwrap_or("Penna 文档").chars().take(80).collect()
 }
 
-fn header_part(text: &str, align: &str) -> String {
+fn watermark_text(page: &Value) -> String {
+    page.get("watermark").and_then(Value::as_str).unwrap_or("").trim().to_string()
+}
+
+fn header_part(text: &str, align: &str, page: &Value) -> String {
+    let wm = watermark_text(page);
+    let mut body = String::new();
+    if !wm.is_empty() {
+        let color = page
+            .get("watermarkColor")
+            .and_then(Value::as_str)
+            .unwrap_or("#c0c0c0")
+            .trim()
+            .trim_start_matches('#');
+        let opacity = page.get("watermarkOpacity").and_then(Value::as_f64).unwrap_or(50.0) / 100.0;
+        let tiled = page.get("watermarkTiled").and_then(Value::as_bool).unwrap_or(false);
+        let angle = if tiled { 0 } else { 315 };
+        body.push_str(&format!(
+            "<w:p><w:r><w:pict><v:shapetype id=\"_x0000_t136\" coordsize=\"21600,21600\" o:spt=\"136\" adj=\"10800\" path=\"m@7,l@8,m@5,21600l@6,21600e\"><v:formulas><v:f eqn=\"sum #0 0 10800\"/><v:f eqn=\"prod #0 2 1\"/><v:f eqn=\"sum 21600 0 @1\"/><v:f eqn=\"sum 0 0 @2\"/><v:f eqn=\"sum 21600 0 @3\"/><v:f eqn=\"if @0 @3 0\"/><v:f eqn=\"if @0 21600 @1\"/><v:f eqn=\"if @0 0 @2\"/><v:f eqn=\"if @0 @4 21600\"/><v:f eqn=\"mid @5 @6\"/><v:f eqn=\"mid @8 @5\"/><v:f eqn=\"mid @7 @8\"/><v:f eqn=\"mid @6 @7\"/><v:f eqn=\"sum @6 0 @5\"/></v:formulas><v:path textpathok=\"t\" o:connecttype=\"custom\" o:connectlocs=\"@9,0;@10,10800;@11,21600;@12,10800\" o:connectangles=\"270,180,90,0\"/><v:textpath on=\"t\" fitshape=\"t\"/><v:handles><v:h position=\"#0,bottomRight\" xrange=\"6629,14971\"/></v:handles><o:lock v:ext=\"edit\" text=\"t\" shapetype=\"t\"/></v:shapetype><v:shape id=\"PennaWaterMark{angle}\" o:spid=\"_x0000_s2049\" type=\"#_x0000_t136\" style=\"position:absolute;margin-left:0;margin-top:0;width:468pt;height:117pt;rotation:{angle};z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin\" o:allowincell=\"f\" fillcolor=\"#{color}\" stroked=\"f\"><v:fill opacity=\"{opacity:.2}\"/><v:textpath style=\"font-family:&quot;宋体&quot;;font-size:1pt\" string=\"{}\"/></v:shape></w:pict></w:r></w:p>",
+            esc(&wm)
+        ));
+    }
+    if !text.is_empty() {
+        body.push_str(&format!(
+            "<w:p><w:pPr><w:jc w:val=\"{align}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>",
+            align = align,
+            text = esc(text)
+        ));
+    }
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"{align}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p></w:hdr>",
-        align = align,
-        text = esc(text)
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\">{body}</w:hdr>"
     )
 }
 
@@ -990,7 +1102,7 @@ fn section_xml(page: &Value, has_rels: bool) -> String {
     let left = margin_mm(page, "marginLeftMm", "marginLeft", 25.4);
     let twip = |mm: f64| (mm / 25.4 * 1440.0).round() as i64;
     let orient = if width > height { " w:orient=\"landscape\"" } else { "" };
-    let header = if has_rels && page.get("header").and_then(Value::as_str).map(|value| !value.trim().is_empty()).unwrap_or(false) {
+    let header = if has_rels && (page.get("header").and_then(Value::as_str).map(|value| !value.trim().is_empty()).unwrap_or(false) || !watermark_text(page).is_empty()) {
         "<w:headerReference w:type=\"default\" r:id=\"rIdHeader\"/>"
     } else {
         ""
@@ -1019,8 +1131,31 @@ fn section_xml(page: &Value, has_rels: bool) -> String {
         ""
     };
     let title_pg = if header_first { "<w:titlePg/>" } else { "" };
+    let border_kind = page.get("pageBorder").and_then(Value::as_str).unwrap_or("none");
+    let border = if border_kind == "none" {
+        String::new()
+    } else {
+        let val = if border_kind == "double" { "double" } else { "single" };
+        let sz = (page.get("pageBorderWidth").and_then(Value::as_f64).unwrap_or(1.0) * 8.0).round().clamp(2.0, 96.0) as i64;
+        let color = page
+            .get("pageBorderColor")
+            .and_then(Value::as_str)
+            .unwrap_or("#808080")
+            .trim()
+            .trim_start_matches('#')
+            .to_uppercase();
+        let shadow = if border_kind == "shadow" { " w:shadow=\"true\"" } else { "" };
+        let side = |name: &str| format!("<w:{name} w:val=\"{val}\" w:sz=\"{sz}\" w:space=\"24\" w:color=\"{color}\"/>");
+        format!(
+            "<w:pgBorders w:offsetFrom=\"page\"{shadow}>{}{}{}{}</w:pgBorders>",
+            side("top"),
+            side("left"),
+            side("bottom"),
+            side("right")
+        )
+    };
     format!(
-        "<w:sectPr>{header}{first}{even}{footer}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>{title_pg}</w:sectPr>",
+        "<w:sectPr>{header}{first}{even}{footer}{border}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>{title_pg}</w:sectPr>",
         twip(width),
         twip(height),
         twip(top),
@@ -1112,8 +1247,11 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
         .and_then(Value::as_str)
         .and_then(|id| ctx.style_ids.get(id))
         .map(String::as_str);
+    let attrs = node.get("attrs").unwrap_or(&Value::Null);
+    let style_id = attrs.get("styleId").and_then(Value::as_str);
+    let pstyle = style_id.filter(|value| !value.is_empty()).or(custom_style).or(style);
     let mut props = String::new();
-    if let Some(style) = custom_style.or(style) {
+    if let Some(style) = pstyle {
         props.push_str(&format!("<w:pStyle w:val=\"{style}\"/>"));
     }
     if let Some(align) = align {
@@ -1122,11 +1260,55 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
     if indent > 0 {
         props.push_str(&format!("<w:ind w:left=\"{indent}\"/>"));
     }
+    let para_mark_rev = paragraph_mark_revision(attrs);
+    if let Some(mark_xml) = para_mark_rev {
+        props.push_str(&format!("<w:rPr>{mark_xml}</w:rPr>"));
+    }
+    if let Some(sect) = embedded_sect_pr(attrs) {
+        props.push_str(&sect);
+    }
     let ppr = if props.is_empty() { String::new() } else { format!("<w:pPr>{props}</w:pPr>") };
     let prefix_run = prefix.map(run_text).unwrap_or_default();
     let content = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
     let runs = render_inline(content, ctx);
     format!("<w:p>{ppr}{prefix_run}{runs}</w:p>")
+}
+
+fn paragraph_mark_revision(attrs: &Value) -> Option<String> {
+    for (tag, key) in [("ins", "revIns"), ("del", "revDel")] {
+        let Some(rev) = attrs.get(key) else { continue };
+        if rev.is_null() {
+            continue;
+        }
+        let id = rev.get("id").and_then(Value::as_str).unwrap_or("0");
+        let author = rev.get("author").and_then(Value::as_str).unwrap_or("");
+        let date = rev.get("date").and_then(Value::as_str).unwrap_or("");
+        return Some(format!(
+            "<w:{tag} w:id=\"{id}\" w:author=\"{}\" w:date=\"{}\"/>",
+            esc(author),
+            esc(date)
+        ));
+    }
+    None
+}
+
+fn embedded_sect_pr(attrs: &Value) -> Option<String> {
+    let sb = attrs.get("sectionBreak")?;
+    if sb.is_null() {
+        return None;
+    }
+    let kind = sb.get("type").and_then(Value::as_str).unwrap_or("nextPage");
+    let stype = if kind == "continuous" { "<w:type w:val=\"continuous\"/>" } else { "" };
+    let start = sb
+        .get("pgNumStart")
+        .and_then(Value::as_u64)
+        .map(|n| format!("<w:pgNumType w:start=\"{n}\"/>"))
+        .unwrap_or_default();
+    let header = sb.get("header").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let footer = sb.get("footer").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let hdr_ref = if !header.is_empty() { "<w:headerReference w:type=\"default\" r:id=\"rIdHeader\"/>" } else { "" };
+    let ftr_ref = if !footer.is_empty() { "<w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/>" } else { "" };
+    Some(format!("<w:sectPr>{hdr_ref}{ftr_ref}{stype}{start}</w:sectPr>"))
 }
 
 fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
@@ -1140,8 +1322,12 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
                 let kind = mark.get("type").and_then(Value::as_str).unwrap_or("");
                 kind == "revisionIns" || kind == "revisionDel"
             });
+            let format_rev = marks.iter().find(|mark| {
+                mark.get("type").and_then(Value::as_str).unwrap_or("") == "revisionFormat"
+            });
             match revision {
                 Some(rev) => runs.push_str(&revision_runs(text, marks, rev, ctx)),
+                None if format_rev.is_some() => runs.push_str(&format_revision_run(text, marks, format_rev.unwrap(), ctx)),
                 None => runs.push_str(&run_with_marks(text, marks, ctx)),
             }
         } else if kind == "hardBreak" {
@@ -1244,6 +1430,69 @@ fn revision_runs(text: &str, marks: &[Value], revision: &Value, ctx: &mut Ctx) -
         esc(author),
         esc(date)
     )
+}
+
+fn snapshot_size_half(old: &Value) -> Option<i32> {
+    let raw = old.get("fontSize")?;
+    let points = if let Some(pt) = raw.as_f64() {
+        pt
+    } else if let Some(s) = raw.as_str() {
+        s.trim_end_matches("px").trim_end_matches("pt").parse::<f32>().ok()? as f64
+    } else {
+        return None;
+    };
+    Some((points * 2.0).round() as i32)
+}
+
+fn snapshot_props(old: &Value) -> String {
+    let mut props = String::new();
+    if old.get("bold").and_then(Value::as_bool).unwrap_or(false) {
+        props.push_str("<w:b/>");
+    }
+    if let Some(color) = old.get("color").and_then(Value::as_str) {
+        let color = color.trim_start_matches('#');
+        if !color.is_empty() {
+            props.push_str(&format!("<w:color w:val=\"{}\"/>", esc(color)));
+        }
+    }
+    if let Some(font) = old.get("fontFamily").and_then(Value::as_str) {
+        if !font.trim().is_empty() {
+            props.push_str(&format!("<w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\" w:eastAsia=\"{}\"/>", esc(font), esc(font), esc(font)));
+        }
+    }
+    if let Some(half) = snapshot_size_half(old) {
+        props.push_str(&format!("<w:sz w:val=\"{half}\"/>"));
+    }
+    props
+}
+
+fn format_revision_run(text: &str, marks: &[Value], revision: &Value, ctx: &mut Ctx) -> String {
+    let attrs = revision.get("attrs").unwrap_or(&Value::Null);
+    let id = attrs.get("id").and_then(Value::as_str).unwrap_or("0");
+    let author = attrs.get("author").and_then(Value::as_str).unwrap_or("");
+    let date = attrs.get("date").and_then(Value::as_str).unwrap_or("");
+    let old = attrs.get("old").unwrap_or(&Value::Null);
+    let other: Vec<Value> = marks
+        .iter()
+        .filter(|mark| mark.get("type").and_then(Value::as_str).unwrap_or("") != "revisionFormat")
+        .cloned()
+        .collect();
+    let new_props = mark_props(&other, ctx);
+    let old_props = snapshot_props(old);
+    let change = format!(
+        "<w:rPrChange w:id=\"{id}\" w:author=\"{}\" w:date=\"{}\"><w:rPr>{old_props}</w:rPr></w:rPrChange>",
+        esc(author),
+        esc(date)
+    );
+    let rpr = rpr_for(&format!("{new_props}{change}"));
+    let mut body = String::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            body.push_str("<w:r><w:br/></w:r>");
+        }
+        body.push_str(&format!("<w:r>{rpr}<w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(line)));
+    }
+    body
 }
 
 fn render_image_block(node: &Value, ctx: &mut Ctx) -> String {
@@ -1410,7 +1659,7 @@ fn root_rels() -> String {
 
 fn styles_xml(custom_styles: &[Value]) -> String {
     let base = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W_NS}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"宋体\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"160\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"100\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style></w:styles>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W_NS}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"宋体\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"160\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"100\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/><w:spacing w:before=\"80\" w:after=\"80\"/></w:pPr><w:rPr><w:i/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"ListParagraph\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/></w:pPr></w:style></w:styles>"
     );
     let extra = custom_styles
         .iter()
@@ -1553,6 +1802,102 @@ mod tests {
         assert_eq!(page["firstHeader"].as_str(), Some("首页页眉"));
         assert_eq!(page["evenOdd"], json!(true));
         assert_eq!(page["evenHeader"].as_str(), Some("偶数页页眉"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_format_revision() {
+        let path = temp_path("rprchange");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "改过格式的文字", "marks": [
+                    { "type": "bold" },
+                    { "type": "textStyle", "attrs": { "color": "#b42318", "fontSize": "22pt" } },
+                    { "type": "revisionFormat", "attrs": {
+                        "id": "r1", "author": "测试作者", "date": "2026-12-04T10:00:00.000+08:00",
+                        "old": { "bold": false, "color": "#222733", "fontFamily": "SimSun", "fontSize": "16pt" }
+                    } }
+                ] }] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut document_xml).unwrap();
+        assert!(document_xml.contains("<w:rPrChange"));
+        assert!(document_xml.contains("<w:sz w:val=\"32\"/>"));
+        assert!(document_xml.contains("<w:color w:val=\"222733\"/>"));
+        assert!(document_xml.contains("w:author=\"测试作者\""));
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let text_node = imported.document["content"][0]["content"][0].clone();
+        let marks = text_node["marks"].as_array().unwrap();
+        let fmt = marks.iter().find(|m| m["type"].as_str() == Some("revisionFormat")).unwrap();
+        assert_eq!(fmt["attrs"]["old"]["fontSize"].as_str(), Some("16pt"));
+        assert_eq!(fmt["attrs"]["old"]["color"].as_str(), Some("#222733"));
+        assert_eq!(fmt["attrs"]["author"].as_str(), Some("测试作者"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_paragraph_mark_revision() {
+        let path = temp_path("pmark");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "attrs": { "revIns": { "id": "p1", "author": "测试作者", "date": "2026-12-04T10:00:00.000+08:00" } }, "content": [{ "type": "text", "text": "新插入段落" }] },
+                { "type": "paragraph", "attrs": { "revDel": { "id": "p2", "author": "测试作者", "date": "2026-12-04T10:01:00.000+08:00" } }, "content": [{ "type": "text", "text": "待删除段落" }] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut document_xml).unwrap();
+        assert!(document_xml.contains("<w:pPr><w:rPr><w:ins "));
+        assert!(document_xml.contains("<w:pPr><w:rPr><w:del "));
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let first = &imported.document["content"][0];
+        let second = &imported.document["content"][1];
+        assert_eq!(first["attrs"]["revIns"]["id"].as_str(), Some("p1"));
+        assert_eq!(second["attrs"]["revDel"]["id"].as_str(), Some("p2"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_builtin_styles_and_sections() {
+        let path = temp_path("styles-sections");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "attrs": { "styleId": "Quote" }, "content": [{ "type": "text", "text": "引用段" }] },
+                { "type": "paragraph", "attrs": { "styleId": "ListParagraph" }, "content": [{ "type": "text", "text": "列表段" }] },
+                { "type": "paragraph", "attrs": { "sectionBreak": { "type": "continuous", "pgNumStart": 3 } }, "content": [{ "type": "text", "text": "分节段" }] },
+                { "type": "paragraph", "content": [{ "type": "text", "text": "末段" }] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        let mut styles = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut document_xml).unwrap();
+        archive.by_name("word/styles.xml").unwrap().read_to_string(&mut styles).unwrap();
+        assert!(document_xml.contains("<w:pStyle w:val=\"Quote\"/>"));
+        assert!(document_xml.contains("<w:pStyle w:val=\"ListParagraph\"/>"));
+        assert!(document_xml.contains("<w:type w:val=\"continuous\"/>"));
+        assert!(document_xml.contains("<w:pgNumType w:start=\"3\"/>"));
+        assert!(styles.contains("w:styleId=\"Quote\""));
+        assert!(styles.contains("w:styleId=\"ListParagraph\""));
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(imported.document["content"][0]["attrs"]["styleId"].as_str(), Some("Quote"));
+        assert_eq!(imported.document["content"][1]["attrs"]["styleId"].as_str(), Some("ListParagraph"));
+        assert_eq!(imported.document["content"][2]["attrs"]["sectionBreak"]["type"].as_str(), Some("continuous"));
+        assert_eq!(imported.document["content"][2]["attrs"]["sectionBreak"]["pgNumStart"].as_u64(), Some(3));
         let _ = std::fs::remove_file(path);
     }
 

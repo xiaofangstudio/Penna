@@ -59,14 +59,14 @@ const initialized = await rpc("initialize", {
   clientInfo: { name: "penna-e2e", version: "0.6.0" },
 });
 assert.equal(initialized.result?.serverInfo?.name, "penna");
-assert.equal(initialized.result?.serverInfo?.version, "1.5.0");
+assert.equal(initialized.result?.serverInfo?.version, "1.6.0");
 assert.equal(initialized.result?.protocolVersion, "2025-06-18");
 assert.equal(initialized.result?.capabilities?.tools?.listChanged, false);
 log(`INIT OK · ${initialized.result.serverInfo.title} · ${initialized.result.serverInfo.version}`);
 
 const catalog = await rpc("tools/list", {});
 const names = catalog.result.tools.map((tool) => tool.name);
-assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_outline", "penna_read_text", "penna_revisions_list", "penna_validate_package", "penna_word_count"]);
+assert.deepEqual(names.sort(), ["penna_comments_list", "penna_docx_export", "penna_docx_import", "penna_info", "penna_outline", "penna_read_text", "penna_revisions_list", "penna_styles_list", "penna_validate_package", "penna_word_count"]);
 for (const tool of catalog.result.tools) {
   assert.equal(tool.inputSchema.type, "object");
   assert.ok(tool.inputSchema.required.includes("path"));
@@ -92,7 +92,9 @@ for (const key of ["header", "headerFirst", "firstHeader", "evenOdd", "evenHeade
 assert.ok(["both", "page", "none"].includes(info.headers.footerMode), `footerMode 非法 ${info.headers.footerMode}`);
 assert.ok(Number.isInteger(info.tocItems) && info.tocItems >= 0, `tocItems 异常 ${info.tocItems}`);
 assert.ok(info.revisions && Number.isInteger(info.revisions.insertions) && Number.isInteger(info.revisions.deletions) && Array.isArray(info.revisions.authors) && Number.isInteger(info.revisions.total), `revisions 摘要异常 ${JSON.stringify(info.revisions)}`);
-log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段 · 页眉页脚规则已返回 · 目录条目 ${info.tocItems} · 修订 ${info.revisions.total}（插入 ${info.revisions.insertions} / 删除 ${info.revisions.deletions}）`);
+assert.ok(Array.isArray(info.styles) && info.styles.every((s) => typeof s.id === "string" && typeof s.name === "string" && Number.isInteger(s.paragraphs)), `styles 摘要异常 ${JSON.stringify(info.styles)}`);
+assert.ok(Number.isInteger(info.sections) && info.sections >= 1, `sections 摘要异常 ${info.sections}`);
+log(`penna_info OK · ${info.title} · ${info.words} 字 / ${info.chars} 字符 / ${info.paragraphs} 段 · 页眉页脚规则已返回 · 目录条目 ${info.tocItems} · 修订 ${info.revisions.total}（插入 ${info.revisions.insertions} / 删除 ${info.revisions.deletions}）· 样式 ${info.styles.length} · 节 ${info.sections}`);
 
 const outline = await call("penna_outline", { path: sample });
 assert.ok(outline.count >= 2, `大纲节点数异常 ${outline.count}`);
@@ -106,6 +108,13 @@ for (const item of revisions.items) {
   assert.ok(typeof item.id === "string" && typeof item.author === "string" && typeof item.date === "string" && typeof item.text === "string");
 }
 log(`penna_revisions_list OK · ${revisions.count} 条修订`);
+
+const stylesList = await call("penna_styles_list", { path: sample });
+assert.ok(Number.isInteger(stylesList.count) && Array.isArray(stylesList.styles), "styles_list 返回结构异常");
+for (const s of stylesList.styles) {
+  assert.ok(typeof s.id === "string" && typeof s.name === "string" && Number.isInteger(s.paragraphs));
+}
+log(`penna_styles_list OK · ${stylesList.count} 个样式`);
 
 const text = await call("penna_read_text", { path: sample });
 assert.ok(text.text.startsWith("M1 能写"));

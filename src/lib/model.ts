@@ -30,6 +30,15 @@ export type PageSettings = {
   showRuler: boolean;
   trackChanges: boolean;
   revisionAuthor: string;
+  watermark: string;
+  watermarkColor: string;
+  watermarkOpacity: number;
+  watermarkTiled: boolean;
+  pageBorder: "none" | "box" | "shadow" | "double";
+  pageBorderWidth: number;
+  pageBorderColor: string;
+  pageColor: string;
+  theme: string;
 };
 
 export type PaperPreset = { name: string; widthMm: number; heightMm: number };
@@ -93,6 +102,15 @@ export const A4_PAGE: PageSettings = {
   showRuler: true,
   trackChanges: false,
   revisionAuthor: "",
+  watermark: "",
+  watermarkColor: "#c0c0c0",
+  watermarkOpacity: 50,
+  watermarkTiled: false,
+  pageBorder: "none",
+  pageBorderWidth: 1,
+  pageBorderColor: "#808080",
+  pageColor: "",
+  theme: "classic",
 };
 
 export const EMPTY_DOCUMENT: JSONContent = {

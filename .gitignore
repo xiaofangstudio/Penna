@@ -15,7 +15,9 @@ tmp-*/
 tmp-e2e/
 *.bak
 
-# ---- 无头浏览器缓存（体积巨大，不入库） ----
+# ---- 无头浏览器 / WebView2 运行缓存（体积巨大且常被占用，不入库） ----
 review-*/edge-headless/
 review-*/edge-headless*/
+review-*/webview-release/
+review-*/webview-debug/
 

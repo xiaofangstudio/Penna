@@ -55,10 +55,14 @@ export function FormatBar({
   editor,
   revision,
   onImage,
+  track = false,
+  onTrackFormat,
 }: {
   editor: Editor | null;
   revision: number;
   onImage: () => void;
+  track?: boolean;
+  onTrackFormat?: (patch: { bold?: boolean; color?: string | null; fontFamily?: string | null; fontSize?: string | null }) => void;
 }) {
   const [open, setOpen] = useState<Popover>(null);
   const [linkValue, setLinkValue] = useState("");
@@ -239,7 +243,10 @@ export function FormatBar({
     <div className="format-bar" ref={wrapRef}>
       <div className="format-track">
         <div className="format-group" data-label="字符">
-          <button className={`tool-btn ${editor.isActive("bold") ? "active" : ""}`} title="加粗 Ctrl+B" onClick={() => editor.chain().focus().toggleBold().run()}>
+          <button className={`tool-btn ${editor.isActive("bold") ? "active" : ""}`} title="加粗 Ctrl+B" onClick={() => {
+            if (track) onTrackFormat?.({ bold: !editor.isActive("bold") });
+            else editor.chain().focus().toggleBold().run();
+          }}>
             <span className="glyph bold">B</span>
           </button>
           <button className={`tool-btn ${editor.isActive("italic") ? "active" : ""}`} title="斜体 Ctrl+I" onClick={() => editor.chain().focus().toggleItalic().run()}>
@@ -263,7 +270,10 @@ export function FormatBar({
             className="fmt-select size"
             title="字号"
             value={currentSize}
-            onChange={(event) => editor.chain().focus().setFontSize(event.target.value || null).run()}
+            onChange={(event) => {
+              if (track) onTrackFormat?.({ fontSize: event.target.value || null });
+              else editor.chain().focus().setFontSize(event.target.value || null).run();
+            }}
           >
             {FONT_SIZES.map((item) => (
               <option key={item.label} value={item.value}>{item.label}</option>
@@ -273,7 +283,10 @@ export function FormatBar({
             className="fmt-select family"
             title="字体"
             value={FONT_FAMILIES.some((item) => item.value === currentFamily) ? currentFamily : ""}
-            onChange={(event) => editor.chain().focus().setFontFamily(event.target.value || null).run()}
+            onChange={(event) => {
+              if (track) onTrackFormat?.({ fontFamily: event.target.value || null });
+              else editor.chain().focus().setFontFamily(event.target.value || null).run();
+            }}
           >
             {FONT_FAMILIES.map((item) => (
               <option key={item.label} value={item.value}>{item.label}</option>
@@ -317,13 +330,14 @@ export function FormatBar({
                       title={color.label}
                       style={{ background: color.value }}
                       onClick={() => {
-                        editor.chain().focus().setColor(color.value).run();
+                        if (track) onTrackFormat?.({ color: color.value });
+                        else editor.chain().focus().setColor(color.value).run();
                         setOpen(null);
                       }}
                     />
                   ))}
                 </div>
-                <button className="pop-clear" onClick={() => { editor.chain().focus().unsetColor().run(); setOpen(null); }}>恢复默认颜色</button>
+                <button className="pop-clear" onClick={() => { if (track) onTrackFormat?.({ color: null }); else editor.chain().focus().unsetColor().run(); setOpen(null); }}>恢复默认颜色</button>
               </div>
             ) : null}
           </div>
