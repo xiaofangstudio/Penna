@@ -451,6 +451,7 @@ export function App() {
         selectBlocks: (start: number, end: number) => editorRef.current?.selectBlocks(start, end) ?? false,
         getJSON: () => editorRef.current?.getJSON(),
         getText: () => editorRef.current?.getText(),
+        getHtml: () => editorRef.current?.getHtml(),
         focus: (at?: "end") => editorRef.current?.focus(at),
         pages: () => window.document.querySelectorAll(".page-card").length,
         insertToc: () => editorRef.current?.insertToc(),

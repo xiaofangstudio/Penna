@@ -1,0 +1,15 @@
+import puppeteer from "puppeteer-core";
+const b = await puppeteer.connect({ browserURL: "http://127.0.0.1:9462", defaultViewport: null });
+const p = (await b.pages()).find(x => x.url().includes("tauri.localhost"));
+await p.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+await p.evaluate(() => window.__penna.newDocument());
+await new Promise(r => setTimeout(r, 1200));
+await p.evaluate(() => { const ed = window.__penna.editor; ed.setDocument({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Papyra 1.11 功能区验收" }] }, { type: "paragraph", content: [{ type: "text", text: "功能区两行排列，所有按钮均可点击，段落格式收进“段落…”浮层。" }] }] }); });
+await new Promise(r => setTimeout(r, 800));
+await p.evaluate(() => { const btn = [...document.querySelectorAll(".doc-ribbon button")].find(b => b.textContent.includes("段落")); btn && btn.click(); });
+await new Promise(r => setTimeout(r, 600));
+await p.screenshot({ path: "review-1.11/1.11-final-1280.png" });
+await p.evaluate(() => { const btn = [...document.querySelectorAll(".doc-ribbon button")].find(b => b.textContent.includes("段落")); btn && btn.click(); });
+await new Promise(r => setTimeout(r, 400));
+await p.screenshot({ path: "review-1.11/1.11-ribbon-1280.png" });
+await b.disconnect();

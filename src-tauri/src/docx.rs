@@ -1257,8 +1257,51 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
     if let Some(align) = align {
         props.push_str(&format!("<w:jc w:val=\"{}\"/>", match align { "center" => "center", "right" => "right", "justify" => "both", _ => "left" }));
     }
-    if indent > 0 {
+    let extra_indent = attrs.get("paraIndent").and_then(Value::as_i64).unwrap_or(0);
+    if indent > 0 && extra_indent == 0 {
         props.push_str(&format!("<w:ind w:left=\"{indent}\"/>"));
+    }
+    if let Some(level) = attrs.get("lineHeight").and_then(Value::as_f64) {
+        if level > 0.0 {
+            props.push_str(&format!(
+                "<w:spacing w:line=\"{}\" w:lineRule=\"auto\"/>",
+                (level * 240.0).round() as i64
+            ));
+        }
+    }
+    if let Some(shade) = attrs.get("paraShading").and_then(Value::as_str) {
+        let fill = shade.trim_start_matches('#').trim();
+        if !fill.is_empty() {
+            props.push_str(&format!(
+                "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
+                fill.to_uppercase()
+            ));
+        }
+    }
+    let border_kind = attrs.get("paraBorder").and_then(Value::as_str).unwrap_or("none");
+    if border_kind != "none" && !border_kind.is_empty() {
+        let val = match border_kind {
+            "double" => "double",
+            "dashed" => "dashed",
+            _ => "single",
+        };
+        let color = attrs
+            .get("paraBorderColor")
+            .and_then(Value::as_str)
+            .unwrap_or("#B42318")
+            .trim_start_matches('#')
+            .to_uppercase();
+        let size = if border_kind == "double" { 8 } else { 6 };
+        props.push_str(&format!(
+            "<w:pBdr><w:top w:val=\"{val}\" w:sz=\"{size}\" w:space=\"2\" w:color=\"{color}\"/><w:left w:val=\"{val}\" w:sz=\"{size}\" w:space=\"4\" w:color=\"{color}\"/><w:bottom w:val=\"{val}\" w:sz=\"{size}\" w:space=\"2\" w:color=\"{color}\"/><w:right w:val=\"{val}\" w:sz=\"{size}\" w:space=\"4\" w:color=\"{color}\"/></w:pBdr>"
+        ));
+    }
+    let extra_indent = attrs.get("paraIndent").and_then(Value::as_i64).unwrap_or(0);
+    if extra_indent > 0 {
+        props.push_str(&format!(
+            "<w:ind w:left=\"{}\"/>",
+            indent.max(0) + extra_indent as i32 * 420
+        ));
     }
     let para_mark_rev = paragraph_mark_revision(attrs);
     if let Some(mark_xml) = para_mark_rev {
@@ -1364,6 +1407,25 @@ fn mark_props(marks: &[Value], ctx: &mut Ctx) -> String {
             "code" => props.push_str("<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/>"),
             "highlight" => props.push_str("<w:highlight w:val=\"yellow\"/>"),
             "link" => ctx.warn("超链接", "超链接文字保留，链接地址未写入"),
+            "textFx" => {
+                let attrs = mark.get("attrs");
+                let color = attrs
+                    .and_then(|value| value.get("fxColor"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("#b42318")
+                    .trim_start_matches('#')
+                    .to_uppercase();
+                let flag = |key: &str| attrs.and_then(|value| value.get(key)).and_then(Value::as_bool).unwrap_or(false);
+                if flag("shadow") {
+                    props.push_str("<w:shadow/>");
+                }
+                if flag("outline") {
+                    props.push_str("<w:outline/>");
+                }
+                if flag("glow") {
+                    props.push_str(&format!("<w:bdr w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"{color}\"/>"));
+                }
+            }
             "textStyle" => {
                 if let Some(attrs) = mark.get("attrs") {
                     if let Some(color) = attrs.get("color").and_then(Value::as_str) {
@@ -1588,6 +1650,15 @@ fn render_table(node: &Value, ctx: &mut Ctx) -> String {
 
 fn render_list(node: &Value, ctx: &mut Ctx, prefix: &str) -> String {
     ctx.warn("项目列表", "项目符号以文本前缀导出，Word 列表编号不可续编");
+    let bullet = node
+        .get("attrs")
+        .and_then(|value| value.get("bulletChar"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(prefix.trim())
+        .to_string();
+    let prefix_text = format!("{} ", bullet);
+    let prefix: &str = &prefix_text;
     let mut out = String::new();
     for item in node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]) {
         for (index, child) in item.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]).iter().enumerate() {
@@ -1604,11 +1675,48 @@ fn render_list(node: &Value, ctx: &mut Ctx, prefix: &str) -> String {
     out
 }
 
+fn number_prefix(format: &str, index: usize) -> String {
+    let n = index + 1;
+    match format {
+        "lower-alpha" => format!("{}. ", (b'a' + ((n - 1) % 26) as u8) as char),
+        "upper-roman" => {
+            let table = [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+            let mut left = n;
+            let mut out = String::new();
+            for (value, symbol) in table {
+                while left >= value {
+                    out.push_str(symbol);
+                    left -= value;
+                }
+            }
+            format!("{out}. ")
+        }
+        "cjk" => {
+            let digits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+            let text = if n <= 10 {
+                if n == 10 { "十".to_string() } else { digits[n].to_string() }
+            } else if n < 20 {
+                format!("十{}", digits[n - 10])
+            } else {
+                format!("{}{}", digits[n / 10], if n % 10 == 0 { "十".to_string() } else { format!("十{}", digits[n % 10]) })
+            };
+            format!("{text}、")
+        }
+        _ => format!("{n}. "),
+    }
+}
+
 fn render_ordered_list(node: &Value, ctx: &mut Ctx) -> String {
     ctx.warn("编号列表", "编号以文本前缀导出，Word 列表编号不可续编");
+    let format = node
+        .get("attrs")
+        .and_then(|value| value.get("numFormat"))
+        .and_then(Value::as_str)
+        .unwrap_or("decimal")
+        .to_string();
     let mut out = String::new();
     for (index, item) in node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]).iter().enumerate() {
-        let prefix = format!("{}. ", index + 1);
+        let prefix = number_prefix(&format, index);
         for child in item.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]) {
             let kind = child.get("type").and_then(Value::as_str).unwrap_or("paragraph");
             if kind == "paragraph" {

@@ -3379,3 +3379,113 @@ button:focus-visible,
 @media (max-width: 760px) {
   .outline-pane { flex-basis: 184px; }
 }
+
+.rb-select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line, #d8dde8);
+  border-radius: 6px;
+  background: var(--paper, #fff);
+  color: inherit;
+  font-size: 12px;
+}
+
+.doc-ribbon .rb-group-body .rb-stack.horizontal {
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 560px;
+}
+
+.doc-ribbon {
+  overflow-x: auto;
+}
+.doc-ribbon .rb-group {
+  min-width: max-content;
+  padding-right: 8px;
+}
+.doc-ribbon .rb-group-body .rb-stack.horizontal {
+  max-width: 205px;
+}
+.rb-select {
+  min-width: 84px;
+}
+
+.doc-ribbon .rb-choice { padding: 0 6px; }
+.doc-ribbon .rb-group { gap: 4px; }
+
+/* 列表库：按属性切换标记符号 */
+.ProseMirror ul[data-list-char="•"] { list-style-type: "•  "; }
+.ProseMirror ul[data-list-char="◦"] { list-style-type: "◦  "; }
+.ProseMirror ul[data-list-char="▪"] { list-style-type: "▪  "; }
+.ProseMirror ul[data-list-char="✓"] { list-style-type: "✓  "; }
+.ProseMirror ul[data-list-char="—"] { list-style-type: "—  "; }
+.ProseMirror ul, .ProseMirror ol { padding-left: 26px; }
+.ProseMirror ol[data-num-format="lower-alpha"] { list-style-type: lower-alpha; }
+.ProseMirror ol[data-num-format="upper-roman"] { list-style-type: upper-roman; }
+.ProseMirror ol[data-num-format="cjk"] { list-style-type: cjk-ideographic; }
+
+/* 功能区第二行：控件多时自动换行，避免右侧被裁 */
+.home-ribbon { flex-wrap: wrap; row-gap: 4px; }
+.doc-ribbon { overflow-x: visible; }
+.doc-ribbon .rb-group { padding-right: 6px; }
+.home-ribbon { zoom: 0.9; }
+
+
+/* RIBBON-FIT: 功能区换行，不让按钮被裁在边缘 */
+.doc-ribbon { flex: 0 0 auto; min-height: 74px; max-height: 168px; overflow-y: auto; overflow-x: hidden; }
+.doc-ribbon.is-home { flex: 0 0 auto; overflow-y: auto; }
+.home-ribbon { flex-wrap: wrap; min-width: 0; row-gap: 2px; }
+.home-ribbon .rb-group { flex: 0 0 auto; }
+
+/* 段落弹层：控件收进浮层，功能区不再被挤爆 */
+.doc-ribbon { position: relative; overflow: visible; max-height: none; }
+.para-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 12px;
+  z-index: 80;
+  width: 336px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 14px 30px rgba(20, 28, 45, 0.18);
+}
+.para-pop-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.para-pop-label { font-size: 11px; color: var(--text-3); }
+
+/* RIBBON-FIT v2: 让功能区按内容真实增高 */
+.doc-ribbon, .doc-ribbon.is-home { display: block; height: auto; max-height: none; }
+.home-ribbon { display: flex; flex-wrap: wrap; align-content: flex-start; height: auto; min-width: 0; }
+.home-ribbon .format-bar { flex: 0 0 auto; }
+.rb-choice { white-space: nowrap; }
+
+
+/* 段落浮层贴着“段落”组展开，按钮不被压窄 */
+.doc-ribbon .rb-choice { flex: 0 0 auto; min-width: 46px; }
+.home-ribbon .rb-group:has(.para-pop) { position: relative; }
+.para-pop { left: 0; right: auto; top: calc(100% + 4px); }
+
+/* 段落锚点：浮层贴着按钮，按钮保持完整文案 */
+.para-slot { position: relative; display: inline-flex; }
+.para-slot .rb-choice { min-width: 58px; }
+.para-slot .para-pop { left: 0; right: auto; top: calc(100% + 4px); width: 344px; max-width: calc(100vw - 24px); }
+
+/* 功能区自身不再裁剪，浮层可以完整展开 */
+.doc-ribbon, .doc-ribbon.is-home { overflow: visible !important; }
+
+/* 表格工具 / 超链接浮层 */
+.para-slot .rb-large { white-space: nowrap; }
+.para-pop.table-pop { width: 356px; }
+.para-pop.link-pop { width: 300px; }
+.para-pop.link-pop .rb-text-input { height: 26px; }
+
+/* 组标签以自身分组为锚点，不再跑到功能区中间 */
+.doc-ribbon .rb-group { position: relative; }
+
+/* 非“开始”页签也用 flex 换行，分组不再各占整行、标签不会跑到中间 */
+.doc-ribbon, .doc-ribbon.is-home { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; height: auto; }
+.doc-ribbon .rb-group { flex: 0 0 auto; }

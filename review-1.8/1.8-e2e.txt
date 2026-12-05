@@ -1,0 +1,23 @@
+PASS 欢迎页版本字符串 1.8.0 — v1.8.0
+PASS 段落组含行距控件
+PASS 段落组含边框控件
+PASS 段落组含缩进与排序
+PASS 设置行距 2.0
+PASS 设置段落底纹
+PASS 设置双线边框
+PASS 加缩进两次
+PASS 编辑器样式中含行距 — <p data-line-height="2" data-para-shading="#ffd666" data-para-border="double" data-para-border-color="#b42318" data-para-indent="2" style="line-height: 2; backg
+PASS 编辑器样式中含底纹
+PASS 编辑器样式中含双线边框
+PASS 编辑器样式中含两倍缩进
+PASS 点击升序
+PASS 段落按拼音升序重排（丙甲乙） — ["丙","甲","乙"]
+PASS 导出 docx — D:\20533\deskbox\fangwork\Papyra\Penna\review-1.8\1.8-paragraph.docx
+PASS docx 写入行距 480 — <w:spacing w:line="480" w:lineRule="auto"/>
+PASS docx 写入底纹 FFD666 — <w:shd w:val="clear" w:color="auto" w:fill="FFD666"/>
+PASS docx 写入双线段落边框 — <w:pBdr><w:top w:val="double" w:sz="8" w:space="2" w:color="B42318"/><w:left w:val="double" w:sz="8" w:space="4" w:color="B42318"/><w:bottom w:val="double" w:sz="8" w:
+PASS docx 写入缩进 840 — <w:ind w:left="840"/>
+PASS 三处 exe 为 1.8.0 — ["1.8.0","1.8.0","1.8.0"]
+PASS 三处 exe 哈希一致 — ["AC6473BF68C89CE4FAB56B7AF14754A06426CF684B1B0B2CE6879DC01FA531E3","AC6473BF68C89CE4FAB56B7AF14754A06426CF684B1B0B2CE6879DC01FA531E3","AC6473BF68C89CE4FAB56B7AF14754A06426CF684B1B0B2CE6879DC01FA531E3"]
+PASS 安装包存在 — D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_1.8.0_x64-setup.exe
+PASS 控制台 0 错误

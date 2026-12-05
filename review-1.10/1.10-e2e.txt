@@ -1,0 +1,11 @@
+PASS 欢迎页版本字符串 1.10.0 — v1.10.0
+PASS 功能区含项目符号库与编号库
+PASS 项目符号渲染为 ▪ — <ul data-list-char="▪" data-num-format="decimal">
+PASS 编号格式渲染为中文 — <ol data-list-char="•" data-num-format="cjk">
+PASS 导出 docx — D:\20533\deskbox\fangwork\Papyra\Penna\review-1.10\1.10-lists.docx
+PASS docx 项目符号为 ▪ — <w:t xml:space="preserve">▪ 
+PASS docx 中文编号为 一、 — <w:t xml:space="preserve">一、|<w:t xml:space="preserve">二、
+PASS 三处 exe 为 1.10.0 — ["1.10.0","1.10.0","1.10.0"]
+PASS 三处 exe 哈希一致 — ["9E38692A4ADE177DF543159CB1D2E676C43BAD6CC1654AC68861221771A70C0D","9E38692A4ADE177DF543159CB1D2E676C43BAD6CC1654AC68861221771A70C0D","9E38692A4ADE177DF543159CB1D2E676C43BAD6CC1654AC68861221771A70C0D"]
+PASS 安装包存在 — D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_1.10.0_x64-setup.exe
+PASS 控制台 0 错误

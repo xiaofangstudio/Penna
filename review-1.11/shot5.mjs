@@ -1,0 +1,15 @@
+import puppeteer from "puppeteer-core";
+const b = await puppeteer.connect({ browserURL: "http://127.0.0.1:9462", defaultViewport: null });
+const p = (await b.pages()).find(x => x.url().includes("tauri.localhost"));
+await p.setViewport({ width: 1280, height: 800, deviceScaleFactor: 2 });
+await p.evaluate(() => window.__penna.newDocument());
+await new Promise(r => setTimeout(r, 1500));
+await p.evaluate(() => { window.__penna.editor.setDocument({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Papyra 1.11 功能区布局验收" }] }, { type: "paragraph", content: [{ type: "text", text: "功能区按内容增高并换行，按钮全部落在边界内，1280 宽零裁切；段落格式集中在浮层里。" }] }] }); });
+await new Promise(r => setTimeout(r, 500));
+const rib = await p.$(".doc-ribbon");
+await rib.screenshot({ path: "review-1.11/1.11-ribbon-zoom.png" });
+await p.evaluate(() => { const btn = [...document.querySelectorAll(".doc-ribbon button")].find(b => b.textContent.includes("段落")); btn && btn.click(); });
+await new Promise(r => setTimeout(r, 600));
+await p.screenshot({ path: "review-1.11/1.11-parapop-1280.png" });
+await p.evaluate(() => { [...document.querySelectorAll("button")].forEach(b => { if (b.textContent.trim() === "知道了") b.click(); }); });
+await b.disconnect();

@@ -1,0 +1,12 @@
+PASS 欢迎页版本字符串 1.11.0 — v1.11.0
+PASS 1280 宽无控件被裁 — {"clipped":[],"overX":0,"overY":0,"h":117}
+PASS 功能区无横向溢出 — scrollWidth-clientWidth=0
+PASS 功能区无纵向溢出 — scrollHeight-clientHeight=0
+PASS 段落弹层可见
+PASS 行距写入编辑器
+PASS 导出 docx — D:\20533\deskbox\fangwork\Papyra\Penna\review-1.11\1.11-fit.docx
+PASS docx 保留项目符号
+PASS 三处 exe 为 1.11.0 — ["1.11.0","1.11.0","1.11.0"]
+PASS 三处 exe 哈希一致 — ["A7C4FDA73142F9D8B344E71811E4A8993CD849D4B87519EC7D495958ACF840D4","A7C4FDA73142F9D8B344E71811E4A8993CD849D4B87519EC7D495958ACF840D4","A7C4FDA73142F9D8B344E71811E4A8993CD849D4B87519EC7D495958ACF840D4"]
+PASS 安装包存在 — D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_1.11.0_x64-setup.exe
+PASS 控制台 0 错误

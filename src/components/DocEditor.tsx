@@ -24,10 +24,12 @@ import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
 import { DocToc, type TocItem } from "../editor/DocToc";
 import { DocComment } from "../editor/DocComment";
-import { DocStyled, applyBlockStyle, collectDocumentStyles, currentBlockStyle, removeStyledBlocks, updateStyledBlocks } from "../editor/DocStyle";
+import { DocStyled, applyBlockStyle, collectDocumentStyles, currentBlockStyle, currentParagraphAttrs, removeStyledBlocks, setParagraphAttrs, updateStyledBlocks } from "../editor/DocStyle";
 import { CaptionLine, CrossRef, FootnoteList, FootnoteRef, addCaption, addFootnote, deleteFootnote, insertCrossRef, listCaptions, listFootnotes, renumberReferences, updateFootnote, type Caption, type Footnote } from "../editor/DocReference";
 import { loadStyleBook, mergeStyleBook, saveStyleBook, styleDetail, type BlockStyle } from "../lib/styles";
+import { convertChinese } from "../lib/zhConvert";
 import { SearchHighlight, findMatches } from "../editor/search";
+import { TextFx } from "../editor/TextFx";
 import { buildPageHtml } from "../editor/pageHtml";
 import { Typography } from "../editor/Typography";
 import { PennaMark } from "./BrandMark";
@@ -46,6 +48,7 @@ import { Icon } from "./Icons";
 export type EditorHandle = {
   getJSON: () => JSONContent;
   getText: () => string;
+  getHtml: () => string;
   focus: (at?: "end") => void;
   setText: (text: string) => void;
   setDocument: (json: JSONContent) => void;
@@ -214,6 +217,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [styleOpen, setStyleOpen] = useState(false);
   const [stylePanelOpen, setStylePanelOpen] = useState(false);
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>("开始");
+  const [paraOpen, setParaOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
   const [styleBook, setStyleBook] = useState<BlockStyle[]>(() => loadStyleBook());
   const [activeStyleId, setActiveStyleId] = useState<string | null>(null);
   const [pageOpen, setPageOpen] = useState(false);
@@ -270,6 +277,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       FootnoteList,
       CaptionLine,
       CrossRef,
+      TextFx,
       SearchHighlight,
       Placeholder.configure({ placeholder: "从这里开始写……" }),
       PageGaps,
@@ -341,6 +349,21 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     noticeTimer.current = window.setTimeout(() => setTocNotice(""), 2200);
   };
 
+  const handleChineseConvert = async (direction: "tw" | "cn") => {
+    if (!editor) return;
+    const empty = editor.state.selection.empty;
+    try {
+      const changed = await convertChinese(editor, direction);
+      if (changed === 0) {
+        showTocNotice("这段文字不需要转换。");
+        return;
+      }
+      showTocNotice(`${empty ? "全文" : "选区"}已转成${direction === "tw" ? "繁体" : "简体"} · ${changed} 处`);
+    } catch (err) {
+      showTocNotice(err instanceof Error ? err.message : "转换失败，稍后再试");
+    }
+  };
+
   const currentToc = () => {
     if (!editor) return { count: 0, items: [] as TocItem[] };
     let count = 0;
@@ -354,6 +377,38 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   };
 
   const currentAuthor = (): string => (page.revisionAuthor ?? "").trim() || "本地用户";
+  const paraAttrs = currentParagraphAttrs(editor);
+  const applyPara = (patch: Record<string, unknown>) => {
+    if (!editor) return;
+    setParagraphAttrs(editor, patch);
+    setTick((value) => value + 1);
+  };
+  const sortParagraphs = (asc: boolean) => {
+    if (!editor) return;
+    const { from, to } = editor.state.selection;
+    const topLevel: { node: any; text: string; inside: boolean }[] = [];
+    editor.state.doc.forEach((node, pos) => {
+      if (node.type.name !== "paragraph" && node.type.name !== "heading") return;
+      const inside = from !== to && pos >= from && pos + node.nodeSize <= to;
+      topLevel.push({ node, text: node.textContent, inside });
+    });
+    const scoped = topLevel.filter((item) => item.inside);
+    const target = scoped.length >= 2 ? scoped : topLevel;
+    if (target.length < 2) return;
+    const sortedText = target.map((item) => item.text).sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+    if (!asc) sortedText.reverse();
+    const queue = [...sortedText];
+    const ordered = topLevel.map((item) => {
+      if (!target.includes(item)) return item.node;
+      const text = queue.shift() ?? "";
+      return editor.state.schema.nodes.paragraph.create(item.node.attrs, text ? editor.state.schema.text(text) : []);
+    });
+    const tr = editor.state.tr;
+    tr.replaceWith(0, editor.state.doc.content.size, ordered);
+    editor.view.dispatch(tr);
+    editor.view.focus();
+    setTick((value) => value + 1);
+  };
   const revSummary = () => (editor ? summarizeRevisions(editor) : { insertions: 0, deletions: 0, authors: [] as string[], total: 0 });
 
   const collectOutline = (): OutlineItem[] => {
@@ -574,6 +629,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   useImperativeHandle(ref, () => ({
     getJSON: () => (editor ? editor.getJSON() : initialDocument),
     getText: () => (editor ? editor.getText() : ""),
+    getHtml: () => (editor ? editor.getHTML() : ""),
     focus: (at?: "end") => editor?.commands.focus(at ?? null),
     setText: (text: string) => {
       if (!editor) return;
@@ -1212,10 +1268,81 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
           {ribbonTab === "开始" ? (
             <div className="home-ribbon">
               <FormatBar editor={editor} revision={tick} onImage={() => fileRef.current?.click()} track={page.trackChanges !== false} onTrackFormat={(patch) => editor && applyTrackedFormat(editor, currentAuthor(), patch)} />
+              <RibbonGroup label="特效">
+                <RibbonChoice label="轮廓" onClick={() => editor?.chain().focus().toggleMark("textFx", { outline: true }).run()} />
+                <RibbonChoice label="阴影" onClick={() => editor?.chain().focus().toggleMark("textFx", { shadow: true }).run()} />
+                <RibbonChoice label="发光" onClick={() => editor?.chain().focus().toggleMark("textFx", { glow: true }).run()} />
+                <RibbonChoice label="清除效果" onClick={() => editor?.chain().focus().unsetMark("textFx").run()} />
+              </RibbonGroup>
               <RibbonGroup label="段落">
                 <RibbonButton icon={<Icon name="list" />} label="项目符号" onClick={() => editor?.chain().focus().toggleBulletList().run()} />
                 <RibbonButton icon={<Icon name="ordered" />} label="编号" onClick={() => editor?.chain().focus().toggleOrderedList().run()} />
+                <div className="rb-stack horizontal">
+                  <select
+                    className="rb-select"
+                    aria-label="项目符号库"
+                    value={String(editor?.getAttributes("bulletList").bulletChar ?? "•")}
+                    onChange={(event) => editor?.chain().focus().updateAttributes("bulletList", { bulletChar: event.target.value }).run()}
+                  >
+                    <option value="•">• 圆点</option>
+                    <option value="◦">◦ 空心</option>
+                    <option value="▪">▪ 方块</option>
+                    <option value="✓">✓ 对勾</option>
+                    <option value="—">— 短横</option>
+                  </select>
+                  <select
+                    className="rb-select"
+                    aria-label="编号库"
+                    value={String(editor?.getAttributes("orderedList").numFormat ?? "decimal")}
+                    onChange={(event) => editor?.chain().focus().updateAttributes("orderedList", { numFormat: event.target.value }).run()}
+                  >
+                    <option value="decimal">1. 数字</option>
+                    <option value="lower-alpha">a. 小写字母</option>
+                    <option value="upper-roman">I. 罗马</option>
+                    <option value="cjk">一、中文</option>
+                  </select>
+                </div>
                 <RibbonButton icon={<Icon name="quote" />} label="引用" onClick={() => editor?.chain().focus().toggleBlockquote().run()} />
+                <span className="para-slot">
+                <RibbonChoice label="段落…" onClick={() => setParaOpen((open) => !open)} />
+                {paraOpen ? (
+                  <div className="para-pop" role="dialog" aria-label="段落设置">
+                    <div className="para-pop-row">
+                      <label className="rb-range-label">
+                        行距
+                        <select className="rb-select" aria-label="行距" value={String(paraAttrs.lineHeight || "")} onChange={(event) => applyPara({ lineHeight: Number(event.target.value) || 0 })}>
+                          <option value="">默认</option>
+                          <option value="1">1.0</option>
+                          <option value="1.15">1.15</option>
+                          <option value="1.5">1.5</option>
+                          <option value="2">2.0</option>
+                          <option value="2.5">2.5</option>
+                          <option value="3">3.0</option>
+                        </select>
+                      </label>
+                      <select className="rb-select" aria-label="段落边框" value={paraAttrs.paraBorder} onChange={(event) => applyPara({ paraBorder: event.target.value })}>
+                        <option value="none">无边框</option>
+                        <option value="single">方框</option>
+                        <option value="double">双线框</option>
+                        <option value="dashed">虚线框</option>
+                      </select>
+                    </div>
+                    <div className="para-pop-row">
+                      <span className="para-pop-label">底纹</span>
+                      <input className="rb-color" type="color" title="段落底纹" aria-label="段落底纹" value={paraAttrs.paraShading || "#fff3bf"} onChange={(event) => applyPara({ paraShading: event.target.value })} />
+                      <RibbonChoice label="无底纹" onClick={() => applyPara({ paraShading: "" })} />
+                      <span className="para-pop-label">边框色</span>
+                      <input className="rb-color" type="color" title="边框颜色" aria-label="边框颜色" value={paraAttrs.paraBorderColor} onChange={(event) => applyPara({ paraBorderColor: event.target.value })} />
+                    </div>
+                    <div className="para-pop-row">
+                      <RibbonChoice label="减缩进" onClick={() => applyPara({ paraIndent: Math.max(0, paraAttrs.paraIndent - 1) })} />
+                      <RibbonChoice label="加缩进" onClick={() => applyPara({ paraIndent: Math.min(8, paraAttrs.paraIndent + 1) })} />
+                      <RibbonChoice label="升序 A→Z" onClick={() => sortParagraphs(true)} />
+                      <RibbonChoice label="降序 Z→A" onClick={() => sortParagraphs(false)} />
+                    </div>
+                  </div>
+                ) : null}
+                </span>
               </RibbonGroup>
               <RibbonGroup label="样式">
                 {STYLE_OPTIONS.slice(0, 3).map((style) => (
@@ -1240,6 +1367,35 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 <RibbonButton icon={<Icon name="toc" />} label="目录" onClick={handleToc} />
                 <RibbonButton icon={<Icon name="image" />} label="图片" onClick={() => fileRef.current?.click()} />
                 <RibbonButton icon={<Icon name="table" />} label="表格" onClick={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
+                <span className="para-slot">
+                  <RibbonButton icon={<Icon name="table" />} label="表格工具" onClick={() => setTableOpen((open) => !open)} active={tableOpen} />
+                  {tableOpen ? (
+                    <div className="para-pop table-pop" role="dialog" aria-label="表格工具">
+                      <div className="para-pop-row">
+                        <span className="para-pop-label">行</span>
+                        <RibbonChoice label="上方插入" onClick={() => editor?.chain().focus().addRowBefore().run()} />
+                        <RibbonChoice label="下方插入" onClick={() => editor?.chain().focus().addRowAfter().run()} />
+                        <RibbonChoice label="删除行" onClick={() => editor?.chain().focus().deleteRow().run()} />
+                      </div>
+                      <div className="para-pop-row">
+                        <span className="para-pop-label">列</span>
+                        <RibbonChoice label="左侧插入" onClick={() => editor?.chain().focus().addColumnBefore().run()} />
+                        <RibbonChoice label="右侧插入" onClick={() => editor?.chain().focus().addColumnAfter().run()} />
+                        <RibbonChoice label="删除列" onClick={() => editor?.chain().focus().deleteColumn().run()} />
+                      </div>
+                      <div className="para-pop-row">
+                        <span className="para-pop-label">单元格</span>
+                        <RibbonChoice label="合并" onClick={() => editor?.chain().focus().mergeCells().run()} />
+                        <RibbonChoice label="拆分" onClick={() => editor?.chain().focus().splitCell().run()} />
+                        <RibbonChoice label="表头行" active={!!editor?.isActive("tableHeader")} onClick={() => editor?.chain().focus().toggleHeaderRow().run()} />
+                      </div>
+                      <div className="para-pop-row">
+                        <RibbonChoice label="删除整表" onClick={() => editor?.chain().focus().deleteTable().run()} />
+                        <RibbonChoice label="关闭" onClick={() => setTableOpen(false)} />
+                      </div>
+                    </div>
+                  ) : null}
+                </span>
               </RibbonGroup>
               <RibbonGroup label="引用">
                 <RibbonButton icon={<Icon name="footnote" />} label="脚注" onClick={openReferences} />
@@ -1248,6 +1404,42 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
               </RibbonGroup>
               <RibbonGroup label="编辑">
                 <RibbonButton icon={<Icon name="search" />} label="查找替换" onClick={openFinder} active={findOpen} />
+                <span className="para-slot">
+                  <RibbonButton
+                    icon={<Icon name="link" />}
+                    label="超链接"
+                    active={!!editor?.isActive("link")}
+                    onClick={() => {
+                      setLinkUrl(editor?.getAttributes("link").href || "https://");
+                      setLinkOpen((open) => !open);
+                    }}
+                  />
+                  {linkOpen ? (
+                    <div className="para-pop link-pop" role="dialog" aria-label="插入链接">
+                      <input
+                        className="rb-text-input"
+                        style={{ width: "100%" }}
+                        value={linkUrl}
+                        placeholder="https:// 或 #书签名"
+                        aria-label="链接地址"
+                        onChange={(event) => setLinkUrl(event.target.value)}
+                      />
+                      <div className="para-pop-row">
+                        <RibbonChoice
+                          label="应用"
+                          onClick={() => {
+                            const url = linkUrl.trim();
+                            if (!url) return;
+                            editor?.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+                            setLinkOpen(false);
+                          }}
+                        />
+                        <RibbonChoice label="取消链接" onClick={() => editor?.chain().focus().unsetLink().run()} />
+                        <RibbonChoice label="关闭" onClick={() => setLinkOpen(false)} />
+                      </div>
+                    </div>
+                  ) : null}
+                </span>
               </RibbonGroup>
             </>
           ) : null}
@@ -1434,6 +1626,8 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
             <>
               <RibbonGroup label="校对">
                 <RibbonButton icon={<Icon name="search" />} label="查找替换" onClick={openFinder} active={findOpen} />
+                <RibbonButton icon={<Icon name="pen" />} label="转繁体" onClick={() => handleChineseConvert("tw")} />
+                <RibbonButton icon={<Icon name="pen" />} label="转简体" onClick={() => handleChineseConvert("cn")} />
               </RibbonGroup>
               <RibbonGroup label="批注">
                 <RibbonButton icon={<Icon name="comment" />} label="批注面板" onClick={openCommentsPanel} active={commentOpen} />

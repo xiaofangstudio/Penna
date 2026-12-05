@@ -1,0 +1,13 @@
+PASS 欢迎页版本字符串 1.9.0 — v1.9.0
+PASS 功能区含文字效果组
+PASS 轮廓渲染为空心描边 — <span data-fx-outline="1" data-fx-color="#b42318" data-text-fx="1" style="-webkit-text-stroke: 1px rgb(180, 35, 24); color: transparent;">
+PASS 阴影渲染 text-shadow
+PASS 发光带效果色 — text-shadow: rgba(0, 0, 0, 0.35) 2px 2px 2px
+PASS 导出 docx — D:\20533\deskbox\fangwork\Papyra\Penna\review-1.9\1.9-texteffect.docx
+PASS docx 写入 w:outline
+PASS docx 写入 w:shadow
+PASS docx 写入发光边框 w:bdr — <w:bdr w:val="single" w:sz="6" w:space="1" w:color="0E9F6E"/>
+PASS 三处 exe 为 1.9.0 — ["1.9.0","1.9.0","1.9.0"]
+PASS 三处 exe 哈希一致 — ["FE4257966F97F69A6FA0F5BC37F4BFFCD373CE1A778C0D433EE1CB0297EAEC4B","FE4257966F97F69A6FA0F5BC37F4BFFCD373CE1A778C0D433EE1CB0297EAEC4B","FE4257966F97F69A6FA0F5BC37F4BFFCD373CE1A778C0D433EE1CB0297EAEC4B"]
+PASS 安装包存在 — D:\20533\deskbox\fangwork\Papyra\Penna\src-tauri\target\release\bundle\nsis\Penna_1.9.0_x64-setup.exe
+PASS 控制台 0 错误
