@@ -919,6 +919,19 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 
 *小方工作室 · Penna 1.7.0 · 设计与邮件 ｜ 2026-12-04*
 
+## 功能补全：目录导出为真实 Word 域（2026-12-06）
+
+- 导出 `.docx` 时 `toc` 节点不再写「导出后请在 Word 中更新目录」占位段，改为真实域 `w:fldSimple w:instr=" TOC \o "1-3" \h \z \u "`，并在 `word/settings.xml` 追加 `<w:updateFields w:val="true"/>`，Word 打开即提示更新目录。
+- 新增 `document_has_toc()` 递归检测任意层级目录节点；settings 关系与 Content_Types 判定由「奇偶页」扩展为「奇偶页或含目录」。
+- 单测 `exports_toc_field_and_update_settings` 断言 `document.xml` 含 `w:fldSimple` 与 `TOC \o "1-3"`、`settings.xml` 含 `w:updateFields`，`cargo test` 通过。
+- 重建产物：`Penna_1.13.0.exe`（SHA-256 `E48ACD13F0AAF2E24CD77DFE1AE69E6D1FEFCFFED2257DC7D3011272C831F1B9`）、`Penna_1.13.0_x64-setup.exe`（`B6F05DFDA0A97B41B4714228669C2B63AD5102B3731529AD873358335CC0951A`）。
+
+### 批注导出到 docx（同日第二刀）
+
+- 导出时把 `comments.threads` 写成标准 `word/comments.xml`，正文中带 `comment` 标记的文字包上 `w:commentRangeStart / w:commentRangeEnd / w:commentReference`，`[Content_Types].xml` 与 `document.xml.rels` 同步补 comments 条目。
+- 同一批注跨多个相邻 run 时只开一次范围、结束处补引用；已解决批注前缀 `[已解决]`，回复按 `回复：…` 追加到批注正文。
+- 单测 `exports_word_comments` 断言正文标记、`comments.xml` 内容、回复文本与 Content_Types 条目，`cargo test` 19 项全通过。
+- 边界：导出为「Penna → Word」；导入第三方 docx 的平铺批注已回填（见下一节），但不还原 Word 回复链层级。
 
 
 
@@ -926,3 +939,39 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 
 
 
+
+
+## 功能补全：导入第三方 docx 批注（同日第三刀）
+- 新增 `import_comments()`：解析 `word/comments.xml` 的 id / 作者 / 正文，遍历 `document.xml` 的 `commentRangeStart → w:t → commentRangeEnd` 收集被批注原文作为 `quote`，换算成侧栏 threads。
+- 导入后把 quote 回填到正文对应文本节点，生成 `comment` 标记，侧栏批注可定位原文；作者以「—— 作者」附在正文末尾，回复暂为空。
+- 旧「批注仅作降级提示」警告在成功导入后自动移除；`cargo test` 19 项全通过（含 `imports_word_comments_from_plain_docx`）。
+- 边界：只回填 Word「整段批注」的平铺正文，不支持 Word 回复链的层级还原。
+
+## 功能补全：图片四周环绕（同日第四刀）
+- 图片节点新增 `wrap` 属性（`inline` / `square`）。格式栏「图片设置」加入「嵌入型 / 四周环绕」切换；切到四周环绕且左 / 右对齐时，编辑画布用浮动布局让正文绕排，图片宽度上限 52% 版心。
+- docx 导出：四周环绕输出 `<wp:anchor>` + `<wp:wrapSquare wrapText="bothSides"/>`，水平定位用 `<wp:align>left|right</wp:align>` 锚定段落栏，四周留 0.12 英寸间距；嵌入型仍输出 `<wp:inline>`。导入第三方 docx 时识别 `wp:anchor` 的 `wrapSquare` 与 `align`，回填 `wrap` / `align`。
+- 验收：`cargo test` 20 项全通过（新增 `exports_anchor_for_wrapped_image`，覆盖导出锚点与回读 `wrap=square / align=left`）；`npx tsc --noEmit`、`npx tauri build` 通过；CDP 实测浮动图片贴左、正文从右侧绕排、图片下方恢复通栏，`scrollWidth == clientWidth` 无横向溢出；截图 `Review-suite/penna-float-popover.png`、`Review-suite/penna-float-wrap.png`。
+- 重建产物：`Penna_1.13.0.exe`（4,805,120 B，SHA-256 `C88F4DFDE3219A3795B8B9770D657757DF6074ABF89B7E2C1317BF2BE1B190F6`）、`Penna_1.13.0_x64-setup.exe`（2,040,818 B，`ACB441F67C132AAC3D0C7FD89FC3E2AD1A47D0A273CB4066422FBC2DA5D257AD`）。
+- 边界：只做左右「四周环绕」，不做上下型、紧密型、衬于文字下方与自定义绕距；浮动锚点固定相对段落左 / 右，不支持任意拖放定位。
+
+## 功能补全：图片上下型环绕（同日第五刀）
+
+- `wrap` 新增 `topAndBottom` 取值。格式栏「图片设置 → 环绕方式」在三按钮中提供「嵌入型 / 四周环绕 / 上下型」，切到上下型时编辑画布把图片设为 `display:block` 并居中、上下留 10px，正文只在图片上方和下方排列，左右两侧不排字。
+- docx 导出输出 `<wp:anchor>` + `<wp:wrapTopAndBottom/>`，水平 `<wp:align>center</wp:align>`，上下各留 0.12 英寸间距；导入第三方 docx 时识别 `wrapTopAndBottom` 并回填 `wrap="topAndBottom"`，与四周环绕互斥。
+- 验收：`cargo test` **21 项全通过**（新增 `exports_top_and_bottom_wrap`，断言导出有 anchor / wrapTopAndBottom / 居中且无 wrapSquare，回读保留 `topAndBottom`）；`npx tsc --noEmit`、`npx tauri build` 通过；CDP 实测图片居中独占一行、上方文字与下方两段正文均不被图片挤到侧面，导出 docx 解包复核 `wrapTopAndBottom=True、wrapSquare=False`，`scrollWidth == clientWidth == 1440` 无横向溢出，控制台 0 错误。
+- 截图：`Review-suite/penna-topbottom-popover.png`（三按钮环绕方式）、`Review-suite/penna-topbottom-wrap.png`（上下型排版）。
+- 重建产物：`Penna_1.14.0.exe`（4,806,144 B，SHA-256 `8F945B7D1A176CC471315E2CC6358B7700216DD3DC398D41926F44149296DCD2`）、`Penna_1.14.0_x64-setup.exe`（2,040,808 B，`8320660820291D2B7BD84DB1016D97CAEDDCAD3D4418BEABD2FC85BE826C79F3`）。
+- 边界：上下型固定居中，不支持左 / 右偏移或自定义上下绕距；「紧密型」「衬于文字下方」「穿越型」仍未实现。
+
+*小方工作室 · Penna 1.14.0 · 图片上下型环绕 ｜ 2026-12-06*
+
+## 功能补全：图片边框（1.15.0）
+
+- 图片节点新增 `borderWidth`（pt）。格式栏「图片设置」在环绕方式下新增「边框：无 / 细 / 粗」，对应 0 / 1 / 3pt；编辑画布用 `box-shadow` 描边，不改变图片宽高，也不会挤动正文。
+- docx 导出在 `pic:spPr` 内写 `<a:ln w="…"><a:solidFill><a:srgbClr val="2A1E14"/></a:solidFill></a:ln>`，3pt 对应 38100 EMU；导入第三方 docx 时读取 `a:ln@w` 并回填 `borderWidth`，往返一致。
+- 验收：`cargo test` **22 项全通过**（新增 `exports_image_border`，断言 38100 EMU、颜色 2A1E14、回读 `borderWidth:3.0`）；`npx tsc --noEmit`、`npx tauri build` 通过；CDP 实测图片 260×150 尺寸不变、3px 描边生效、「粗」按钮 active，导出 docx 解包确认边框节点存在，`scrollWidth == clientWidth == 1440` 无横向溢出，控制台 0 错误。
+- 截图：`Review-suite/penna-border-popover.png`（边框三档）、`Review-suite/penna-border-wrap.png`（3pt 边框效果）。
+- 重建产物：`Penna_1.15.0.exe`（4,807,168 B，SHA-256 `549D3CD4AAC5943535F504D5F1AB7A77C0EF5A4561B53874824DEC543CFFA9FF`）、`Penna_1.15.0_x64-setup.exe`（2,041,169 B，`54EAB85B037AF9C1DDEB5FD573CB12DEF183E0DFFDC1D36876C7842C44248DFC`）。
+- 边界：只有无 / 细 / 粗三档固定深色边框，不提供任意线宽、线型（虚线 / 双线）与颜色选择；圆角图按矩形描边，暂不跟随圆角轮廓。
+
+*小方工作室 · Penna 1.15.0 · 图片边框 ｜ 2026-12-06*

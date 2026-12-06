@@ -57,6 +57,9 @@ struct Ctx {
     next_rel: u32,
     next_image: u32,
     style_ids: HashMap<String, String>,
+    comment_threads: HashMap<String, String>,
+    comment_numbers: HashMap<String, u32>,
+    comment_order: Vec<(u32, String)>,
 }
 
 impl Ctx {
@@ -145,16 +148,160 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
         }
     }
 
-    let document = json!({ "type": "doc", "content": blocks });
+    let mut document = json!({ "type": "doc", "content": blocks });
+    let comments = import_comments(&mut zip, &document_xml);
+    if let Some(value) = &comments {
+        attach_comment_marks(&mut document, value);
+    }
     let text = crate::extract_text(&document);
+    if comments.is_some() {
+        warnings.retain(|item| item.kind != "批注");
+    }
     Ok(DocxImportPayload {
         document,
         page: page_value,
-        comments: None,
+        comments,
         title,
         text,
         warnings,
     })
+}
+
+fn import_comments(zip: &mut ZipArchive<File>, document_xml: &str) -> Option<Value> {
+    let xml = read_entry(zip, "word/comments.xml").ok()?;
+    let parsed = Document::parse(&xml).ok()?;
+    let mut quotes: HashMap<String, String> = HashMap::new();
+    if let Ok(doc) = Document::parse(document_xml) {
+        let mut active: Vec<String> = Vec::new();
+        let mut buffer: HashMap<String, String> = HashMap::new();
+        for node in doc.descendants() {
+            if node.has_tag_name((W_NS, "commentRangeStart")) {
+                if let Some(id) = node.attribute((W_NS, "id")) {
+                    let id = id.to_string();
+                    buffer.entry(id.clone()).or_default();
+                    active.push(id);
+                }
+            } else if node.has_tag_name((W_NS, "commentRangeEnd")) {
+                if let Some(id) = node.attribute((W_NS, "id")) {
+                    if let Some(text) = buffer.remove(id) {
+                        quotes.insert(id.to_string(), text.trim().to_string());
+                    }
+                    active.retain(|item| item != id);
+                }
+            } else if node.has_tag_name((W_NS, "t")) && !active.is_empty() {
+                let text = node.text().unwrap_or_default();
+                for id in &active {
+                    buffer.entry(id.clone()).or_default().push_str(text);
+                }
+            }
+        }
+    }
+    let mut threads = Vec::new();
+    for node in parsed.descendants().filter(|node| node.has_tag_name((W_NS, "comment"))) {
+        let id = node.attribute((W_NS, "id")).unwrap_or_default().trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let author = node.attribute((W_NS, "author")).unwrap_or("").trim().to_string();
+        let mut body = String::new();
+        for text in node.descendants().filter(|item| item.has_tag_name((W_NS, "t"))) {
+            body.push_str(text.text().unwrap_or_default());
+        }
+        if !author.is_empty() {
+            body.push_str("\n—— ");
+            body.push_str(&author);
+        }
+        threads.push(json!({
+            "id": format!("docx-{id}"),
+            "quote": quotes.get(&id).cloned().unwrap_or_default(),
+            "body": body,
+            "resolved": false,
+            "createdAt": 0,
+            "replies": []
+        }));
+    }
+    if threads.is_empty() {
+        None
+    } else {
+        Some(json!({ "threads": threads }))
+    }
+}
+
+fn attach_comment_marks(document: &mut Value, comments: &Value) {
+    let mut pending: Vec<(String, String)> = comments
+        .get("threads")
+        .and_then(Value::as_array)
+        .map(|threads| {
+            threads
+                .iter()
+                .filter_map(|thread| {
+                    let id = thread.get("id").and_then(Value::as_str)?;
+                    let quote = thread.get("quote").and_then(Value::as_str)?.trim();
+                    (!quote.is_empty()).then(|| (id.to_string(), quote.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    attach_comment_nodes(document, &mut pending);
+}
+
+fn attach_comment_nodes(node: &mut Value, pending: &mut Vec<(String, String)>) {
+    let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) else { return };
+    let mut index = 0;
+    while index < content.len() {
+        let is_text = content[index].get("type").and_then(Value::as_str) == Some("text");
+        if is_text {
+            let text = content[index].get("text").and_then(Value::as_str).unwrap_or("").to_string();
+            let already = content[index]
+                .get("marks")
+                .and_then(Value::as_array)
+                .map(|marks| marks.iter().any(|mark| mark.get("type").and_then(Value::as_str) == Some("comment")))
+                .unwrap_or(false);
+            let mut matched = None;
+            if !already {
+                for (slot, (id, quote)) in pending.iter().enumerate() {
+                    if let Some(position) = text.find(quote.as_str()) {
+                        matched = Some((slot, id.clone(), quote.clone(), position));
+                        break;
+                    }
+                }
+            }
+            if let Some((slot, id, quote, position)) = matched {
+                pending.remove(slot);
+                let mut marked = content[index].clone();
+                marked["text"] = json!(quote);
+                let marks = marked
+                    .get_mut("marks")
+                    .and_then(Value::as_array_mut)
+                    .map(|items| items.to_vec())
+                    .unwrap_or_default();
+                let mut marks = marks;
+                marks.push(json!({ "type": "comment", "attrs": { "commentId": id, "resolved": false } }));
+                marked["marks"] = Value::Array(marks);
+                let before = text[..position].to_string();
+                let after = text[position + quote.len()..].to_string();
+                let mut replacement = Vec::new();
+                if !before.is_empty() {
+                    let mut node = content[index].clone();
+                    node["text"] = json!(before);
+                    replacement.push(node);
+                }
+                replacement.push(marked);
+                if !after.is_empty() {
+                    let mut node = content[index].clone();
+                    node["text"] = json!(after);
+                    replacement.push(node);
+                }
+                let count = replacement.len();
+                content.splice(index..=index, replacement);
+                index += count;
+                continue;
+            }
+        } else {
+            attach_comment_nodes(&mut content[index], pending);
+        }
+        index += 1;
+    }
 }
 
 fn read_entry(zip: &mut ZipArchive<File>, name: &str) -> Result<String, String> {
@@ -438,6 +585,27 @@ fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap
             height = (cy / 9525.0).round().max(1.0);
         }
     }
+    let wrap = if node.descendants().any(|child| child.has_tag_name((WP_NS, "wrapTopAndBottom"))) {
+        "topAndBottom"
+    } else if node.descendants().any(|child| child.has_tag_name((WP_NS, "wrapSquare"))) {
+        "square"
+    } else {
+        "inline"
+    };
+    let align = node
+        .descendants()
+        .find(|child| child.has_tag_name((WP_NS, "align")))
+        .and_then(|child| child.text())
+        .map(|value| value.trim())
+        .filter(|value| *value == "left" || *value == "right")
+        .unwrap_or("center");
+    let border_width = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "ln")))
+        .and_then(|child| child.attribute("w"))
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|emu| (emu / 12700.0 * 10.0).round() / 10.0)
+        .unwrap_or(0.0);
     Some(json!({
         "type": "image",
         "attrs": {
@@ -445,7 +613,10 @@ fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap
             "alt": null,
             "title": null,
             "width": width,
-            "height": height
+            "height": height,
+            "wrap": wrap,
+            "align": align,
+            "borderWidth": border_width
         }
     }))
 }
@@ -897,6 +1068,32 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     }
 
     let mut ctx = Ctx::default();
+    if let Some(threads) = native
+        .and_then(|value| value.pointer("/comments/threads"))
+        .and_then(Value::as_array)
+    {
+        for thread in threads {
+            let Some(id) = thread.get("id").and_then(Value::as_str) else { continue };
+            let body = thread.get("body").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let mut text = if thread.get("resolved").and_then(Value::as_bool).unwrap_or(false) {
+                format!("[已解决] {body}")
+            } else {
+                body
+            };
+            if let Some(replies) = thread.get("replies").and_then(Value::as_array) {
+                for reply in replies {
+                    if let Some(line) = reply.get("body").and_then(Value::as_str) {
+                        let line = line.trim();
+                        if !line.is_empty() {
+                            text.push_str("\n回复：");
+                            text.push_str(line);
+                        }
+                    }
+                }
+            }
+            ctx.comment_threads.insert(id.to_string(), text);
+        }
+    }
     let mut custom_styles: Vec<Value> = Vec::new();
     collect_custom_styles(document, &mut custom_styles);
     for (index, style) in custom_styles.iter().enumerate() {
@@ -905,6 +1102,7 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
         }
     }
     let content = document.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    let has_toc = document_has_toc(content);
     render_blocks(content, &mut ctx);
     let body = format!("<w:body>{}{}</w:body>", ctx.body, section_xml(page, true));
     let background = page
@@ -948,8 +1146,12 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     if has_footer {
         extra.push_str("<Relationship Id=\"rIdFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>");
     }
-    if even_odd {
+    if even_odd || has_toc {
         extra.push_str("<Relationship Id=\"rIdSettings\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>");
+    }
+    let has_comments = !ctx.comment_order.is_empty();
+    if has_comments {
+        extra.push_str("<Relationship Id=\"rIdComments\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>");
     }
     let rels_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{REL_NS}\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>{}{}</Relationships>",
@@ -964,14 +1166,16 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
         align_value(page.get("pageNumberAlign").and_then(Value::as_str)),
         footer_runs_mode(footer_mode, footer_text)
     ));
-    let settings_xml = even_odd.then(|| {
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:evenAndOddHeaders/></w:settings>".to_string()
+    let settings_xml = (even_odd || has_toc).then(|| {
+        let even = if even_odd { "<w:evenAndOddHeaders/>" } else { "" };
+        let update = if has_toc { "<w:updateFields w:val=\"true\"/>" } else { "" };
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{even}{update}</w:settings>")
     });
 
     let mut zip = ZipWriter::new(File::create(&target).map_err(|e| format!("创建 docx 失败：{e}"))?);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut parts: Vec<(String, Vec<u8>)> = vec![
-        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &first_header_xml.is_some(), &even_header_xml.is_some(), &footer_xml.is_some(), &settings_xml.is_some(), &ctx.media).into_bytes()),
+        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &first_header_xml.is_some(), &even_header_xml.is_some(), &footer_xml.is_some(), &settings_xml.is_some(), &has_comments, &ctx.media).into_bytes()),
         ("_rels/.rels".into(), root_rels().into_bytes()),
         ("word/document.xml".into(), document_xml.into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels_xml.into_bytes()),
@@ -996,6 +1200,9 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     }
     if let Some(xml) = settings_xml {
         parts.push(("word/settings.xml".into(), xml.into_bytes()));
+    }
+    if has_comments {
+        parts.push(("word/comments.xml".into(), comments_xml(&ctx.comment_order).into_bytes()));
     }
     if let Some(xml) = footer_xml {
         parts.push(("word/footer1.xml".into(), xml.into_bytes()));
@@ -1225,8 +1432,8 @@ fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) 
             out
         }
         "toc" => {
-            ctx.warn("目录", "目录导出为占位段，需在 Word 中重新插入目录域");
-            "<w:p><w:r><w:t>（目录：导出后请在 Word 中更新目录）</w:t></w:r></w:p>".into()
+            ctx.warn("目录", "目录导出为 Word 目录域（TOC），打开文档时按提示更新域即可生成页码");
+            "<w:p><w:pPr><w:spacing w:before=\"120\" w:after=\"120\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr><w:t xml:space=\"preserve\">目录</w:t></w:r></w:p><w:p><w:fldSimple w:instr=\" TOC \\o &quot;1-3&quot; \\h \\z \\u \"><w:r><w:rPr><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">右键选择“更新域”生成目录</w:t></w:r></w:fldSimple></w:p>".into()
         }
         "hardBreak" => "<w:p><w:r><w:br/></w:r></w:p>".into(),
         _ => {
@@ -1236,6 +1443,20 @@ fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) 
         }
     };
     out
+}
+
+fn document_has_toc(nodes: &[Value]) -> bool {
+    for node in nodes {
+        if node.get("type").and_then(Value::as_str) == Some("toc") {
+            return true;
+        }
+        if let Some(children) = node.get("content").and_then(Value::as_array) {
+            if document_has_toc(children) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Option<&str>, indent: i32) -> String {
@@ -1356,11 +1577,33 @@ fn embedded_sect_pr(attrs: &Value) -> Option<String> {
 
 fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
     let mut runs = String::new();
+    let mut open_comment: Option<String> = None;
     for node in nodes {
         let kind = node.get("type").and_then(Value::as_str).unwrap_or("text");
         if kind == "text" {
             let text = node.get("text").and_then(Value::as_str).unwrap_or("");
             let marks = node.get("marks").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+            let comment_id = marks
+                .iter()
+                .find(|mark| mark.get("type").and_then(Value::as_str) == Some("comment"))
+                .and_then(|mark| mark.get("attrs"))
+                .and_then(|attrs| attrs.get("commentId"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if open_comment != comment_id {
+                if let Some(previous) = open_comment.take() {
+                    if let Some(number) = ctx.comment_numbers.get(&previous).copied() {
+                        runs.push_str(&format!(
+                            "<w:commentRangeEnd w:id=\"{number}\"/><w:r><w:rPr><w:rStyle w:val=\"CommentReference\"/></w:rPr><w:commentReference w:id=\"{number}\"/></w:r>"
+                        ));
+                    }
+                }
+                if let Some(current) = &comment_id {
+                    let number = comment_number(ctx, current);
+                    runs.push_str(&format!("<w:commentRangeStart w:id=\"{number}\"/>"));
+                }
+                open_comment = comment_id.clone();
+            }
             let revision = marks.iter().find(|mark| {
                 let kind = mark.get("type").and_then(Value::as_str).unwrap_or("");
                 kind == "revisionIns" || kind == "revisionDel"
@@ -1393,7 +1636,29 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
             ));
         }
     }
+    if let Some(previous) = open_comment {
+        if let Some(number) = ctx.comment_numbers.get(&previous).copied() {
+            runs.push_str(&format!(
+                "<w:commentRangeEnd w:id=\"{number}\"/><w:r><w:rPr><w:rStyle w:val=\"CommentReference\"/></w:rPr><w:commentReference w:id=\"{number}\"/></w:r>"
+            ));
+        }
+    }
     runs
+}
+
+fn comment_number(ctx: &mut Ctx, thread_id: &str) -> u32 {
+    if let Some(number) = ctx.comment_numbers.get(thread_id) {
+        return *number;
+    }
+    let number = ctx.comment_order.len() as u32 + 1;
+    let body = ctx
+        .comment_threads
+        .get(thread_id)
+        .cloned()
+        .unwrap_or_else(|| "（批注内容缺失）".to_string());
+    ctx.comment_numbers.insert(thread_id.to_string(), number);
+    ctx.comment_order.push((number, body));
+    number
 }
 
 fn mark_props(marks: &[Value], ctx: &mut Ctx) -> String {
@@ -1608,9 +1873,35 @@ fn render_image(node: &Value, ctx: &mut Ctx) -> String {
     let cx = (width * 9525.0).round() as i64;
     let cy = (height * 9525.0).round() as i64;
     let id = ctx.next_image;
-    format!(
-        "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rel_id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
-    )
+    let wrap = attrs.get("wrap").and_then(Value::as_str).unwrap_or("inline");
+    let align = attrs.get("align").and_then(Value::as_str).unwrap_or("center");
+    let border_width = attrs.get("borderWidth").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 24.0);
+    let line = if border_width > 0.0 {
+        format!(
+            "<a:ln w=\"{}\"><a:solidFill><a:srgbClr val=\"2A1E14\"/></a:solidFill></a:ln>",
+            (border_width * 12700.0).round() as i64
+        )
+    } else {
+        String::new()
+    };
+    let graphic = format!(
+        "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rel_id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{line}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
+    );
+    let drawing = if wrap == "square" && align != "center" {
+        let side = if align == "right" { "right" } else { "left" };
+        format!(
+            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>{side}</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapSquare wrapText=\"bothSides\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/>{graphic}</wp:anchor>"
+        )
+    } else if wrap == "topAndBottom" {
+        format!(
+            "<wp:anchor distT=\"114300\" distB=\"114300\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>center</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapTopAndBottom/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/>{graphic}</wp:anchor>"
+        )
+    } else {
+        format!(
+            "<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/>{graphic}</wp:inline>"
+        )
+    };
+    format!("<w:r><w:drawing>{drawing}</w:drawing></w:r>")
 }
 
 fn render_table(node: &Value, ctx: &mut Ctx) -> String {
@@ -1729,12 +2020,40 @@ fn render_ordered_list(node: &Value, ctx: &mut Ctx) -> String {
     out
 }
 
+fn comments_xml(entries: &[(u32, String)]) -> String {
+    let mut body = String::new();
+    for (number, text) in entries {
+        let mut paragraphs = String::new();
+        for (index, line) in text.split('\n').enumerate() {
+            let reference = if index == 0 {
+                "<w:r><w:rPr><w:rStyle w:val=\"CommentReference\"/></w:rPr><w:annotationRef/></w:r>"
+            } else {
+                ""
+            };
+            paragraphs.push_str(&format!(
+                "<w:p>{reference}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                esc(line)
+            ));
+        }
+        if paragraphs.is_empty() {
+            paragraphs.push_str("<w:p><w:r><w:t>（空批注）</w:t></w:r></w:p>");
+        }
+        body.push_str(&format!(
+            "<w:comment w:id=\"{number}\" w:author=\"Penna\" w:date=\"2026-12-06T00:00:00Z\" w:initials=\"PN\">{paragraphs}</w:comment>"
+        ));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"{W_NS}\">{body}</w:comments>"
+    )
+}
+
 fn content_types(
     header1: &bool,
     header2: &bool,
     header3: &bool,
     footer: &bool,
     settings: &bool,
+    comments: &bool,
     media: &[(String, Vec<u8>)],
 ) -> String {
     let mut defaults = String::from("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>");
@@ -1754,8 +2073,9 @@ fn content_types(
     let header3 = if *header3 { "<Override PartName=\"/word/header3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>" } else { "" };
     let footer = if *footer { "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>" } else { "" };
     let settings = if *settings { "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>" } else { "" };
+    let comments = if *comments { "<Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>" } else { "" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>{settings}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header1}{header2}{header3}{footer}</Types>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>{settings}{comments}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header1}{header2}{header3}{footer}</Types>"
     )
 }
 
@@ -2007,6 +2327,264 @@ mod tests {
         assert_eq!(imported.document["content"][2]["attrs"]["sectionBreak"]["type"].as_str(), Some("continuous"));
         assert_eq!(imported.document["content"][2]["attrs"]["sectionBreak"]["pgNumStart"].as_u64(), Some(3));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_toc_field_and_update_settings() {
+        let path = temp_path("toc-field");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "第一章" }] },
+                { "type": "toc" },
+                { "type": "paragraph", "content": [{ "type": "text", "text": "正文" }] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("w:fldSimple"));
+        assert!(document_xml.contains("TOC \\o &quot;1-3&quot;"));
+        let mut settings_xml = String::new();
+        archive
+            .by_name("word/settings.xml")
+            .unwrap()
+            .read_to_string(&mut settings_xml)
+            .unwrap();
+        assert!(settings_xml.contains("<w:updateFields w:val=\"true\"/>"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_anchor_for_wrapped_image() {
+        let path = temp_path("float-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "下图四周环绕：" }
+                ] },
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 160,
+                    "height": 120,
+                    "wrap": "square",
+                    "align": "left"
+                } },
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "正文应该绕在图片右侧。" }
+                ] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<wp:anchor"));
+        assert!(document_xml.contains("<wp:wrapSquare wrapText=\"bothSides\"/>"));
+        assert!(document_xml.contains("<wp:align>left</wp:align>"));
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"wrap\":\"square\""), "导入后应保留四周环绕：{imported_json}");
+        assert!(imported_json.contains("\"align\":\"left\""), "导入后应保留左浮动：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_top_and_bottom_wrap() {
+        let path = temp_path("top-bottom-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "图片应独占一行：" }
+                ] },
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 160,
+                    "height": 120,
+                    "wrap": "topAndBottom"
+                } },
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "正文从图片下方继续。" }
+                ] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<wp:anchor"));
+        assert!(document_xml.contains("<wp:wrapTopAndBottom/>"));
+        assert!(document_xml.contains("<wp:align>center</wp:align>"));
+        assert!(!document_xml.contains("<wp:wrapSquare"));
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"wrap\":\"topAndBottom\""), "导入后应保留上下型：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_image_border() {
+        let path = temp_path("bordered-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 120,
+                    "height": 90,
+                    "borderWidth": 3
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:ln w=\"38100\">"), "3pt 边框应写 38100 EMU：{document_xml}");
+        assert!(document_xml.contains("<a:srgbClr val=\"2A1E14\"/>"));
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"borderWidth\":3.0"), "导入后应保留 3pt 边框：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_word_comments() {
+        let path = temp_path("comments");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "前文 " },
+                    { "type": "text", "text": "被批注的句子", "marks": [{ "type": "comment", "attrs": { "commentId": "c1", "resolved": false } }] },
+                    { "type": "text", "text": " 后文" }
+                ] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        let comments = json!({ "threads": [
+            { "id": "c1", "quote": "被批注的句子", "body": "这里要再确认一下", "resolved": false, "createdAt": 1, "replies": [
+                { "id": "r1", "body": "已确认", "createdAt": 2 }
+            ] }
+        ] });
+        export_native_docx(path.to_string_lossy().as_ref(), &document, &page, Some(&comments)).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<w:commentRangeStart w:id=\"1\"/>"));
+        assert!(document_xml.contains("<w:commentRangeEnd w:id=\"1\"/>"));
+        assert!(document_xml.contains("<w:commentReference w:id=\"1\"/>"));
+        let mut comments_xml = String::new();
+        archive
+            .by_name("word/comments.xml")
+            .unwrap()
+            .read_to_string(&mut comments_xml)
+            .unwrap();
+        assert!(comments_xml.contains("这里要再确认一下"));
+        assert!(comments_xml.contains("回复：已确认"));
+        let mut content_types = String::new();
+        archive
+            .by_name("[Content_Types].xml")
+            .unwrap()
+            .read_to_string(&mut content_types)
+            .unwrap();
+        assert!(content_types.contains("/word/comments.xml"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn imports_word_comments_from_plain_docx() {
+        let path = temp_path("comments-import");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "前文 " },
+                    { "type": "text", "text": "被批注的句子", "marks": [{ "type": "comment", "attrs": { "commentId": "c1", "resolved": false } }] },
+                    { "type": "text", "text": " 后文" }
+                ] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        let comments = json!({ "threads": [
+            { "id": "c1", "quote": "被批注的句子", "body": "这里要再确认一下", "resolved": false, "createdAt": 1, "replies": [] }
+        ] });
+        export_native_docx(path.to_string_lossy().as_ref(), &document, &page, Some(&comments)).unwrap();
+
+        let plain = temp_path("comments-import-plain");
+        {
+            let mut source = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut target = ZipWriter::new(File::create(&plain).unwrap());
+            let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for index in 0..source.len() {
+                let mut entry = source.by_index(index).unwrap();
+                if entry.name() == "word/penna.xml" {
+                    continue;
+                }
+                let name = entry.name().to_string();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                target.start_file(name, options).unwrap();
+                target.write_all(&bytes).unwrap();
+            }
+            target.finish().unwrap();
+        }
+
+        let imported = import_docx(plain.to_string_lossy().as_ref()).unwrap();
+        let threads = imported.comments.unwrap();
+        let threads = threads.get("threads").and_then(Value::as_array).unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0]["quote"].as_str(), Some("被批注的句子"));
+        assert!(threads[0]["body"].as_str().unwrap().contains("这里要再确认一下"));
+        assert!(imported.warnings.iter().all(|item| item.kind != "批注"));
+        let marked = imported.document["content"][0]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| {
+                node.get("marks")
+                    .and_then(Value::as_array)
+                    .map(|marks| marks.iter().any(|mark| mark.get("type").and_then(Value::as_str) == Some("comment")))
+                    .unwrap_or(false)
+            });
+        assert!(marked, "导入后应在正文中留下 comment 标记");
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(plain);
     }
 
     #[test]

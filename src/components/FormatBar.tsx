@@ -127,6 +127,8 @@ export function FormatBar({
   const imageRotation = Number(imageAttrs.rotation) || 0;
   const imageFlipH = !!imageAttrs.flipH;
   const imageFlipV = !!imageAttrs.flipV;
+  const imageWrap = String(imageAttrs.wrap || "inline");
+  const imageBorder = Number(imageAttrs.borderWidth || 0);
   const textWidth = Math.max(1, editor.view.dom.clientWidth);
   const imagePercent = imageWidth ? Math.round((imageWidth / textWidth) * 100) : 0;
   const currentSize = (editor.getAttributes("textStyle").fontSize as string | undefined) ?? "";
@@ -179,6 +181,15 @@ export function FormatBar({
 
   const setImageAlign = (align: "left" | "center" | "right") => {
     updateImageAttrs({ align });
+  };
+
+  const setImageWrap = (wrap: "inline" | "square" | "topAndBottom") => {
+    const align = String(imageAttrs.align || "center");
+    if (wrap === "square" && align === "center") {
+      updateImageAttrs({ wrap, align: "left" });
+    } else {
+      updateImageAttrs({ wrap });
+    }
   };
 
   const applyImageTransform = async (rotation: number, flipH: boolean, flipV: boolean) => {
@@ -513,6 +524,26 @@ export function FormatBar({
                       {align === "left" ? "左" : align === "center" ? "中" : "右"}
                     </button>
                   ))}
+                </div>
+                <div className="fmt-pop-title image-align-title">环绕方式</div>
+                <div className="align-toggle" role="group" aria-label="图片环绕方式">
+                  <button className={imageWrap === "inline" ? "active" : ""} onClick={() => setImageWrap("inline")}>
+                    嵌入型
+                  </button>
+                  <button className={imageWrap === "square" ? "active" : ""} onClick={() => setImageWrap("square")}>
+                    四周环绕
+                  </button>
+                  <button className={imageWrap === "topAndBottom" ? "active" : ""} onClick={() => setImageWrap("topAndBottom")}>
+                    上下型
+                  </button>
+                </div>
+                {imageWrap === "square" ? <div className="image-hint">环绕方向跟随下方左 / 右对齐，导出 docx 保留浮动</div> : null}
+                {imageWrap === "topAndBottom" ? <div className="image-hint">图片独占行、居中，正文只在图片上方和下方排列</div> : null}
+                <div className="fmt-pop-title image-align-title">边框</div>
+                <div className="align-toggle image-border" role="group" aria-label="图片边框">
+                  <button className={imageBorder === 0 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 0 })}>无</button>
+                  <button className={imageBorder === 1 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 1 })}>细</button>
+                  <button className={imageBorder === 3 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 3 })}>粗</button>
                 </div>
                 <div className="fmt-pop-title image-align-title">旋转与翻转</div>
                 <div className="align-toggle image-transform" role="group" aria-label="图片旋转与翻转">

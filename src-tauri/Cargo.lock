@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "penna"
-version = "1.13.0"
+version = "1.15.0"
 dependencies = [
  "base64 0.22.1",
  "roxmltree",

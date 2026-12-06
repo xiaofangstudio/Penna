@@ -9,6 +9,16 @@ export const DocImage = Image.extend({
         parseHTML: (element) => element.getAttribute("data-align") || "center",
         renderHTML: (attributes) => ({ "data-align": attributes.align || "center" }),
       },
+      wrap: {
+        default: "inline",
+        parseHTML: (element) => element.getAttribute("data-wrap") || "inline",
+        renderHTML: (attributes) => ({ "data-wrap": attributes.wrap || "inline" }),
+      },
+      borderWidth: {
+        default: 0,
+        parseHTML: (element) => Number(element.getAttribute("data-border-width") || 0),
+        renderHTML: (attributes) => (attributes.borderWidth ? { "data-border-width": attributes.borderWidth } : {}),
+      },
       width: {
         default: null,
         parseHTML: (element) => {
