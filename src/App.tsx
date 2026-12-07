@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
-import { A4_PAGE, EMPTY_DOCUMENT, countText, loadRecent, rememberRecent, titleFromPath, type CommentThread, type DocumentPackage, type PageSettings, type RecentDocument } from "./lib/model";
+import { A4_PAGE, EMPTY_DOCUMENT, countText, forgetRecent, loadRecent, rememberRecent, titleFromPath, type CommentThread, type DocumentPackage, type PageSettings, type RecentDocument } from "./lib/model";
 import { exportDocx, exportPdf, getSystemUsername, importDocx, loadPackage, pickDocxOpenPath, pickDocxSavePath, pickExportPath, pickOpenPath, pickSavePath, savePackage, writeTextFile, type Degradation } from "./lib/tauri";
 import { documentToMarkdown } from "./lib/markdown";
 import { Splash } from "./components/Splash";
@@ -137,6 +137,12 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const removeRecent = (path: string) => {
+    forgetRecent(path);
+    setRecents(loadRecent());
+    setFlash("已从最近文档移除，磁盘上的文件没有动");
   };
 
   const openDialog = async () => {
@@ -448,6 +454,7 @@ export function App() {
         setText: (text: string) => editorRef.current?.setText(text),
         setDocument: (json: JSONContent) => editorRef.current?.setDocument(json),
         selectParagraph: (index: number) => editorRef.current?.selectParagraph(index) ?? false,
+        selectImage: () => editorRef.current?.selectImage() ?? false,
         selectBlocks: (start: number, end: number) => editorRef.current?.selectBlocks(start, end) ?? false,
         getJSON: () => editorRef.current?.getJSON(),
         getText: () => editorRef.current?.getText(),
@@ -510,6 +517,7 @@ export function App() {
           onNew={createDocument}
           onOpen={() => void openDialog()}
           onOpenRecent={(item) => void openAt(item.path)}
+          onRemoveRecent={removeRecent}
           busy={busy}
           error={error}
         />
@@ -549,7 +557,7 @@ export function App() {
         </div>
       ) : null}
 
-      {flash && phase === "editor" ? (
+      {flash ? (
         <div className="toast ok" onClick={() => setFlash(null)}>
           <span>{flash}</span>
         </div>

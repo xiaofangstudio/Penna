@@ -22,6 +22,7 @@ import { countText, MM_TO_PX, pageMetrics, PAPER_PRESETS, type CommentThread } f
 import { PageGaps } from "../editor/PageGaps";
 import { PAGE_GAP_PX, paginate } from "../editor/paginate";
 import { DocImage } from "../editor/DocImage";
+import { imageFileToDataUrl } from "../editor/imageFile";
 import { DocToc, type TocItem } from "../editor/DocToc";
 import { DocComment } from "../editor/DocComment";
 import { DocStyled, applyBlockStyle, collectDocumentStyles, currentBlockStyle, currentParagraphAttrs, removeStyledBlocks, setParagraphAttrs, updateStyledBlocks } from "../editor/DocStyle";
@@ -53,6 +54,7 @@ export type EditorHandle = {
   setText: (text: string) => void;
   setDocument: (json: JSONContent) => void;
   selectParagraph: (index: number) => boolean;
+  selectImage: () => boolean;
   selectBlocks: (start: number, end: number) => boolean;
   insertToc: () => string;
   refreshToc: () => string;
@@ -181,31 +183,6 @@ function RibbonChoice({ label, onClick, active = false, disabled = false }: { la
 }
 
 
-async function imageToDataUrl(file: File) {
-  const raw = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("读取图片失败"));
-    reader.readAsDataURL(file);
-  });
-  const bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const image = new window.Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("图片解码失败"));
-    image.src = raw;
-  });
-  const maxSide = 1400;
-  if (bitmap.naturalWidth <= maxSide && raw.length <= 1_800_000) return { src: raw, width: bitmap.naturalWidth, height: bitmap.naturalHeight };
-  const scale = Math.min(1, maxSide / bitmap.naturalWidth);
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.naturalWidth * scale);
-  canvas.height = Math.round(bitmap.naturalHeight * scale);
-  const context = canvas.getContext("2d");
-  if (!context) return { src: raw, width: bitmap.naturalWidth, height: bitmap.naturalHeight };
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return { src: canvas.toDataURL("image/jpeg", 0.9), width: canvas.width, height: canvas.height };
-}
-
 export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(props, ref) {
   const { document: initialDocument, page, title, dirty, saveState, savedAt, focusEnd } = props;  const metrics = useMemo<PageMetrics>(() => pageMetrics(page), [page]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -214,6 +191,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [currentPage, setCurrentPage] = useState(1);
   const [words, setWords] = useState(0);
   const [chars, setChars] = useState(0);
+  const [selectedChars, setSelectedChars] = useState(0);
   const [styleOpen, setStyleOpen] = useState(false);
   const [stylePanelOpen, setStylePanelOpen] = useState(false);
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>("开始");
@@ -226,6 +204,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const [pageOpen, setPageOpen] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [revisionOpen, setRevisionOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
@@ -239,6 +218,16 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const tocSyncRef = useRef(0);
   const noticeTimer = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const selectionCharsOf = (current: any) => {
+    try {
+      const selection = current?.state?.selection;
+      if (!selection || selection.empty) return 0;
+      return current.state.doc.textBetween(selection.from, selection.to, " ", " ").replace(/\s/g, "").length;
+    } catch {
+      return 0;
+    }
+  };
 
   const editor = useEditor({
     extensions: [
@@ -332,10 +321,12 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       const stats = countText(current.getText());
       setWords(stats.words);
       setChars(stats.chars);
+      setSelectedChars(selectionCharsOf(current));
       props.onChange();
       setTick((value) => value + 1);
     },
-    onSelectionUpdate() {
+    onSelectionUpdate({ editor: current }) {
+      setSelectedChars(selectionCharsOf(current));
       setTick((value) => value + 1);
     },
     onTransaction() {
@@ -662,6 +653,18 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       });
       if (!found) return false;
       editor.chain().focus().setTextSelection({ from, to }).run();
+      return true;
+    },
+    selectImage: () => {
+      if (!editor) return false;
+      const positions: number[] = [];
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "image") positions.push(pos);
+      });
+      if (!positions.length) return false;
+      const current = editor.state.selection.from;
+      const next = positions.find((pos) => pos > current) ?? positions[0];
+      editor.chain().focus().setNodeSelection(next).run();
       return true;
     },
     selectBlocks: (start: number, end: number) => {
@@ -1004,7 +1007,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     if (!file || !editor) return;
     setImageBusy(true);
     try {
-      const payload = await imageToDataUrl(file);
+      const payload = await imageFileToDataUrl(file);
       const maxWidth = Math.max(120, editor.view.dom.clientWidth - 2);
       const scale = Math.min(1, maxWidth / payload.width);
       editor
@@ -1112,6 +1115,40 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const footerTop = metrics.pageHeight - Math.max(22, metrics.marginBottom - 10);
   const horizontalTicks = Array.from({ length: Math.floor(page.widthMm / 10) + 1 }, (_, index) => index * 10);
   const verticalTicks = Array.from({ length: Math.floor(page.heightMm / 10) + 1 }, (_, index) => index * 10);
+
+  const documentStats = () => {
+    if (!editor) return null;
+    let images = 0;
+    let tables = 0;
+    let paragraphs = 0;
+    let headings = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "image") images += 1;
+      if (node.type.name === "table") tables += 1;
+      if (node.type.name === "paragraph") paragraphs += 1;
+      if (node.type.name.startsWith("heading")) headings += 1;
+    });
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n", "\n");
+    const counted = countText(text);
+    const selection = editor.state.selection;
+    const selected = selection.empty
+      ? 0
+      : editor.state.doc.textBetween(selection.from, selection.to, " ", " ").replace(/\s/g, "").length;
+    return {
+      words: counted.words,
+      chars: counted.chars,
+      charsWithSpaces: text.length,
+      paragraphs,
+      headings,
+      images,
+      tables,
+      selected,
+      pages,
+      reading: counted.words < 150 ? "不到 1 分钟" : `约 ${Math.ceil(counted.words / 300)} 分钟`,
+    };
+  };
+
+  const stats = statsOpen ? documentStats() : null;
 
   return (
     <div className={`doc-shell${referenceOpen ? " reference-open" : ""}`} data-phase="editor">
@@ -1366,6 +1403,21 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
               <RibbonGroup label="页面元素">
                 <RibbonButton icon={<Icon name="toc" />} label="目录" onClick={handleToc} />
                 <RibbonButton icon={<Icon name="image" />} label="图片" onClick={() => fileRef.current?.click()} />
+                <RibbonButton
+                  icon={<Icon name="image" />}
+                  label="选图"
+                  onClick={() => {
+                    if (!editor) return;
+                    const positions: number[] = [];
+                    editor.state.doc.descendants((node, pos) => {
+                      if (node.type.name === "image") positions.push(pos);
+                    });
+                    if (!positions.length) return;
+                    const current = editor.state.selection.from;
+                    const next = positions.find((pos) => pos > current) ?? positions[0];
+                    editor.chain().focus().setNodeSelection(next).run();
+                  }}
+                />
                 <RibbonButton icon={<Icon name="table" />} label="表格" onClick={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
                 <span className="para-slot">
                   <RibbonButton icon={<Icon name="table" />} label="表格工具" onClick={() => setTableOpen((open) => !open)} active={tableOpen} />
@@ -1905,8 +1957,33 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       {tocNotice ? <div className="doc-toast">{tocNotice}</div> : null}
 
       <footer className="status-bar">
+        {stats ? (
+          <div className="stats-pop" role="dialog" aria-label="文档统计">
+            <div className="stats-head">
+              <strong>文档统计</strong>
+              <button onClick={() => setStatsOpen(false)} aria-label="关闭统计">关闭</button>
+            </div>
+            <dl className="stats-grid">
+              <div><dt>字数</dt><dd>{stats.words}</dd></div>
+              <div><dt>字符（不计空格）</dt><dd>{stats.chars}</dd></div>
+              <div><dt>字符（计空格）</dt><dd>{stats.charsWithSpaces}</dd></div>
+              <div><dt>段落</dt><dd>{stats.paragraphs}</dd></div>
+              <div><dt>标题</dt><dd>{stats.headings}</dd></div>
+              <div><dt>图片</dt><dd>{stats.images}</dd></div>
+              <div><dt>表格</dt><dd>{stats.tables}</dd></div>
+              <div><dt>页数</dt><dd>{stats.pages}</dd></div>
+              <div><dt>阅读时长</dt><dd>{stats.reading}</dd></div>
+            </dl>
+            <div className="stats-selection">
+              {stats.selected ? `选中 ${stats.selected} 个字符（不计空格）` : "未选中文字"}
+            </div>
+          </div>
+        ) : null}
         <div className="status-left">
-          <span>字数 <strong>{words}</strong></span>
+          <button className={`status-stat${statsOpen ? " active" : ""}`} onClick={() => setStatsOpen((open) => !open)} title="查看文档统计">
+            字数 <strong>{words}</strong>
+          </button>
+          {selectedChars ? <span className="status-selection">选中 {selectedChars} 字</span> : null}
           <span className="status-hide">字符 <strong>{chars}</strong></span>
           <span className={`status-save ${saveState === "error" ? "error" : ""}`}>
             {imageBusy ? "正在插入图片…" : saveState === "error" ? "未能写入磁盘" : dirty ? "有未保存改动" : savedAt ? "已保存到本地" : "尚未保存"}

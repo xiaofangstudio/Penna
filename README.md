@@ -1,6 +1,6 @@
 # Penna · 小方工作室文字处理
 
-> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-29 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` + 引用体系与深色 `1.0.0` + 图片变换 `1.1.0` + 功能区 `1.2.0` + 导航窗格与页眉规则 `1.3.0` + 页脚真实域与目录更新 `1.4.0` + 真修订 `1.5.0` + 格式修订与分节 `1.6.0` + 设计与邮件 `1.7.0` 已交付**
+> **小方工作室 · 出品** ｜ 立项规格 `v1.0` ｜ 2026-11-29 ｜ **M0 骨架 `0.1.0` + M1 富文本 `0.2.0` + M2 页面与目录 `0.3.0` + M3 docx 互通 `0.4.0` + M4 批注与导出 `0.5.0` + M7 样式集 `0.8.0` + 原生 docx / txt `0.9.0` + 引用体系与深色 `1.0.0` + 图片变换 `1.1.0` + 功能区 `1.2.0` + 导航窗格与页眉规则 `1.3.0` + 页脚真实域与目录更新 `1.4.0` + 真修订 `1.5.0` + 格式修订与分节 `1.6.0` + 设计与邮件 `1.7.0` + 图片裁剪 / 窗格 / 说明 / 圆角 `1.20–1.23` + 边框五档与阴影六色 `1.24` + 边框线型 `1.25` + 精确尺寸 `1.26` + 微调角度 `1.27` + 统计面板 `1.28` + 选区字数与阅读时长 `1.29` + 最近文档单条移除 `1.30` 已交付**
 > 对标 Microsoft Word / LibreOffice Writer ｜ 全中文 ｜ 本地优先 ｜ 零账号 ｜ 零 AI ｜ MIT
 > **Papyra 办公套件四件套之三**
 > 套件分色：**Penna 靛蓝** · Soroban 翠绿 · Lanterna 橙红 · Voluma 绛红
@@ -975,3 +975,161 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 - 边界：只有无 / 细 / 粗三档固定深色边框，不提供任意线宽、线型（虚线 / 双线）与颜色选择；圆角图按矩形描边，暂不跟随圆角轮廓。
 
 *小方工作室 · Penna 1.15.0 · 图片边框 ｜ 2026-12-06*
+
+### 浮于文字上方 / 衬于文字下方（1.16.0）
+
+- 图片环绕方式新增「衬于文字下方 / 浮于文字上方」两个浮动层。选择任一档后图片脱离正文占位，浮在当前段落位置：衬于文字下方时正文正常铺开并从图片上层覆盖，浮于文字上方时图片盖住正文；两种模式都不挤动版面，也不产生横向滚动条。
+- 画布用绝对定位 + `z-index:-1 / 5` 实现，居中、左、右三种水平位置继续有效；旋转、翻转、边框仍可叠加。导出 docx 写 `<wp:anchor behindDoc="1|0">` 与 `<wp:wrapNone/>`，`allowOverlap="1"`，Word 打开后保持同一层次；导入时从 `behindDoc` 回填 `behind / front`。
+- 插入页签新增「选图」：当图片被正文盖住、点不到或藏在底层时，点「选图」按文档顺序循环选中下一张图片，再打开图片设置即可改环绕、位置或删除。
+- 验收：`cargo test` **23 项全绿**（新增 `exports_floating_layer_wrap`，覆盖 behind/front 导出与导入回填）；`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 430×248 图片 `wrap=behind` 时 `position:absolute / z-index:-1`，图片中心命中 `P`（正文在上层）；切 `front` 后中心命中 `IMG`，`z-index:5`，`scrollWidth==clientWidth==1440`；导出 docx 解包含 `behindDoc="1"`、`behindDoc="0"` 和 2 个 `<wp:wrapNone/>`，控制台 0 错误。
+- 截图：`Review-suite/penna-layer-behind.png`、`penna-layer-front.png`、`penna-layer-popover.png`、`penna-layer-ribbon.png`。
+- 重建产物：`Penna_1.16.0.exe`（4,809,216 B，SHA-256 `E65B73ADFD76FE113E552CE34E7759BE1908EACF1BB70EFEFFECEC4E8DD38330`）、`Penna_1.16.0_x64-setup.exe`（2,042,196 B，`FD15C2F71CDD0C524E2D61E379DBA9E28DB9517F5D7DFEBA2506852936A9C5BF`）。
+- 边界：浮动层只按当前段落位置定位，暂不支持任意坐标拖拽与对齐锚点九宫格；底层图片需要先用「选图」或键盘上下键选中，再改回嵌入型即可点击。
+
+*小方工作室 · Penna 1.16.0 · 浮动层次 ｜ 2026-12-07*
+
+### 图片不透明度（1.17.0）
+
+- 图片设置新增「不透明度」滑杆，范围 10–100%，步进 5%；画布即时透出正文与页面底色，图片尺寸不变。旋转、翻转、边框、四周环绕 / 上下型 / 浮动层均可叠加。
+- 导出 docx 在 `<a:blip>` 内写 `<a:alphaModFix amt="40000"/>`（40% 对应 40000），导入时从 `amt` 回填 10–100；未设透明度时不写节点，保持干净。
+- 验收：`cargo test` **24 项全绿**（新增 `exports_image_opacity`，覆盖 45% 导出与导入）；`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 420×242 图片 `opacity=40`，计算样式 `opacity:0.4`、`data-opacity=40`，滑杆值 40 / 范围 10–100、标签「40%」，`scrollWidth==clientWidth==1440`；导出 docx 解包含 `<a:alphaModFix amt="40000"/>`，控制台 0 错误。
+- 截图：`Review-suite/penna-opacity.png`。
+- 重建产物：`Penna_1.17.0.exe`（4,810,240 B，SHA-256 `D7A00E94D60E0BF2D0E45E48A084E8D475DCD62B8E2AAE422454B6449BDACD1F`）、`Penna_1.17.0_x64-setup.exe`（2,042,739 B，`34F3CD7C12BFFBFF77D1612C8FC0FCA8D99B992A92019F5ACBC2A1AD3C1640D6`）。
+- 边界：透明度作用于整张图片（含边框），暂不支持只让图片内容透明而保留边框不透明；Word 中 alphaModFix 为图片级透明度，与画布一致。
+
+*小方工作室 · Penna 1.17.0 · 图片不透明度 ｜ 2026-12-07*
+
+### 图片替换与删除（1.18.0）
+
+- 图片设置新增「替换图片 / 删除图片」。替换会读取新图并等比换算高度，保留当前宽度、左中右对齐、嵌入型 / 四周环绕 / 上下型 / 浮动层、边框和透明度；旋转、翻转和旧图缓存重置，避免把旧像素变换带到新图上。
+- 删除按钮直接移除当前选中的图片，底层 / 顶层图片也能先「选图」再删，不必用方向键摸黑找。
+- 替换复用插入图片的读取管线：超过 1400 px 或 1.8 MB 的图先压到 1400 px JPEG，文档不会被大图撑爆。
+- 验收：`cargo test` **24 项全绿**，`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 420×242、右对齐、四周环绕、1 px 边框、40% 不透明度的图片替换为 600×420 新图后，宽度仍 420、高度按比例变 294，对齐 / 环绕 / 边框 / 不透明度全部保留，旋转与翻转归零；导出 docx 仍含 `<a:alphaModFix amt="40000"/>`、`<a:ln w="12700">`、`<wp:extent cx="4000500" cy="2800350"/>`；删除后图片数量为 0，控制台 0 错误。
+- 截图：`Review-suite/penna-replace.png`。
+- 重建产物：`Penna_1.18.0.exe`（4,810,752 B，SHA-256 `FC8DE1783970A50C819615981F73675F304E8F1714636BE40E220E58C1E09E40`）、`Penna_1.18.0_x64-setup.exe`（2,043,455 B，`0ACAB08730EC98DF9A7E50E5BAA81CB603B5A8038A9E21B9BC87CF97F52A9BFD`）。
+- 边界：替换保留「显示宽度」而不是新图原始像素；若原图宽度为空，会按版心宽度与新图比例落一个明确尺寸，保证 docx 里和屏幕一致。四周环绕的屏幕显示宽度受 52% 版心上限约束，docx 按属性宽度写入，这是沿用 1.16 的既有口径。
+
+*小方工作室 · Penna 1.18.0 · 图片替换与删除 ｜ 2026-12-07*
+
+### 图片边框颜色与阴影（1.19.0）
+
+- 边框不再是固定墨黑：图片设置新增六色色板（墨黑 / 靛蓝 / 青绿 / 砖红 / 赭金 / 石墨），点色板会同时把当前无边框补成 1 px，避免「选了颜色但看不见」。
+- 新增阴影三档：无 / 轻 / 重。画布用两层 `box-shadow`（描边 + 外投影），边框和阴影可叠加，透明度仍独立生效。
+- 导出 docx：边框颜色写 `<a:srgbClr val="..."/>`，阴影写 `<a:effectLst><a:outerShdw .../>`；轻档 `blurRad=76200`、重档 `blurRad=152400`，与画布观感对应。导入时从 `a:ln/a:srgbClr` 回填 `borderColor`，从 `a:outerShdw@blurRad` 回填 `shadow`（≥100000 为重，其余为轻）。
+- 验收：`cargo test` **25 项全绿**（新增 `exports_image_border_color_and_shadow`），`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测：3 px 靛蓝边框 + 重阴影初始 `box-shadow` 为 `rgb(31,78,121) 0 0 0 3px, rgba(31,38,46,.32) 0 10px 28px`；点砖红后变 `rgb(176,58,46) 0 0 0 3px`；阴影轻档变 `rgba(31,38,46,.22) 0 4px 12px`，重档还原；`scrollWidth==clientWidth==1440`，控制台 0 错误。导出 docx 解包含 `<a:ln w="38100">`、`<a:srgbClr val="B03A2E"/>`、`<a:outerShdw blurRad="152400"...>`。
+- 截图：`Review-suite/penna-border-color.png`。
+- 重建产物：`Penna_1.19.0.exe`（4,814,336 B，SHA-256 `B50C4930CFCCDA88E3718FB7BFEF7C6C4A55EDFD4A543874D94E777BC7E30F15`）、`Penna_1.19.0_x64-setup.exe`（2,044,507 B，`F23FBFB9538B687D69BFEA569D1010F5B24E26A8144C17A1FECE645F5C1203E2`）。
+- 边界：阴影是图片整体外投影，不随旋转角度改变方向；docx 固定 90° 向下投影，画布与 Word 观感一致。导入的任意十六进制边框色会保留，色板只对六种预设显示选中态。
+
+*小方工作室 · Penna 1.19.0 · 图片边框颜色与阴影 ｜ 2026-12-07*
+
+### 图片像素裁剪（1.20.0）
+
+- 图片设置新增「裁剪图片…」，弹层内提供 1:1 / 4:3 / 3:2 / 16:9 / 3:4 / 9:16 六种比例和 3×3 取景锚点；预览按目标比例实时显示裁切范围，右下取景会真的从原图右下角取像素。
+- 应用裁剪时用 canvas 按图片自然像素裁切，输出保持当前显示宽度，按目标比例重算高度；写入新 `src` 后清空 `originalSrc`、旋转与翻转，单次 transaction，可 Ctrl+Z 撤销。
+- 弹层用 `createPortal` 挂到 `document.body`，避开格式条 `backdrop-filter` 形成的 fixed 包含块，弹层始终居中，不会被顶部裁掉。
+- 验收：`cargo test` 25 项全绿，`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 640×420 原图选 16:9 + 右下取景，输出自然像素 640×360，显示尺寸 460×259；框选前 `frame=240×240`，选 16:9 后 `360×203`，`object-position:100% 100%`；导出 docx `<wp:extent cx="4381500" cy="2466975"/>`、`image1.png` 98,026 B；`scrollWidth==clientWidth==1440`，控制台 0 错误。
+- 截图：`Review-suite/penna-crop-modal.png`、`penna-crop-result.png`。
+
+*小方工作室 · Penna 1.20.0 · 图片像素裁剪 ｜ 2026-12-07*
+
+### 图片选择窗格（1.21.0）
+
+- 图片设置新增「选择窗格…」，右侧浮层按文档顺序列出全部图片：缩略图、序号、宽高、环绕方式（嵌入型 / 四周环绕 / 上下型 / 衬于文字下方 / 浮于文字上方）。
+- 点任意一项直接 `setNodeSelection` 选中该图，衬于文字下方、鼠标被正文拦截的图片也能一键选中；窗格保持打开，方便连续比对多张图。Esc 关闭。
+- 验收：`cargo test` 25 项全绿，`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 3 张图（嵌入 / behind / front）窗格显示 3 项和正确标签；点第 2 项后 `selectedFlags=[false,true,false]`，active 文案为「图片 2 / 320×200 / 衬于文字下方」；Esc 后窗格关闭；`scrollWidth==clientWidth==1440`，控制台 0 错误。
+- 截图：`Review-suite/penna-pane.png`。
+
+*小方工作室 · Penna 1.21.0 · 图片选择窗格 ｜ 2026-12-07*
+
+### 图片替代文字（1.22.0）
+
+- 图片设置顶部新增「替代文字」输入框，最长 160 字；画布即时写入 `img@alt`，连续键入不丢焦点。
+- docx 导出写 `wp:docPr@descr` 与 `@title`，XML 特殊字符按 `&amp; / &lt; / &gt; / &quot;` 转义；导入从 `docPr` 回填 `alt` 与 `title`。
+- 验收：`cargo test` 26 项全绿（新增 `exports_and_imports_image_alt_text`，覆盖 `流程 & 示意 <A>` 转义与往返），`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测输入中文、`&`、`<A>` 并继续键盘追加 ` ALT`，`inputFocused=true`，节点 `alt`、输入框值、`img@alt` 三处一致；导出 docx 成功，控制台 0 错误。
+- 截图：`Review-suite/penna-alt.png`。
+
+*小方工作室 · Penna 1.22.0 · 图片替代文字 ｜ 2026-12-07*
+
+### 图片圆角（1.23.0）
+
+- 图片设置新增圆角三档：直角 / 小圆角 8px / 大圆角 18px；圆角与边框、阴影、透明度同时生效，`border-radius:0px` 会显式写进内联样式，不再受全局 2px 默认值影响。
+- docx 导出按圆角半径写 `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val …"/></a:avLst></a:prstGeom>`，`adj = radius / min(width,height) × 100000`；导入从 `roundRect` 的 `adj` 反算半径，缺失时按 Word 默认 16667 还原。
+- 验收：`cargo test` 27 项全绿（新增 `exports_and_imports_image_radius`，200×100 / 12px 圆角断言 `adj=12000` 与导入 12.0），`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测直角 `border-radius:0px`，点「大圆角」后 `18px`、`data-radius=18`，3px 靛蓝边框与轻阴影的 `box-shadow` 仍完整保留；`scrollWidth==clientWidth==1440`，控制台 0 错误。
+- 截图：`Review-suite/penna-radius.png`。
+- 重建产物：`Penna_1.23.0.exe`（4,819,456 B，SHA-256 `3A70D8F3585D94A0CF300F6586E5EE00AE3A3258F7F441857BD0FC76912BC5FB`）、`Penna_1.23.0_x64-setup.exe`（2,047,360 B，`46A6A0B47168CE15CCA0F8DCA1EB837CA95368B93D6B3E2C6F65C602989404DF`）。
+- 边界：Word 的 `roundRect` 半径按短边比例换算，极窄长图的观感可能与画布有 1–2px 差异；圆角目前只作用于图片外框，不裁剪图片内容。
+
+*小方工作室 · Penna 1.23.0 · 图片圆角 ｜ 2026-12-07*
+
+### 图片边框五档与阴影六色（1.24.0）
+
+- 边框从「无 / 细 / 粗」扩成「无 / 1px / 2px / 3px / 5px」五档，补齐细线到粗框的中间层级；边框行改为等分五列，弹层内不再被挤出或截断。
+- 阴影新增六色：墨黑 / 靛蓝 / 青绿 / 砖红 / 赭金 / 石墨。点色板会立即启用当前阴影（无阴影时自动落到轻档），颜色与轻 / 重两档叠加；边框颜色与阴影颜色互不干扰。
+- 导出 docx：阴影颜色写 `a:outerShdw/a:srgbClr@val`，轻档 alpha 24000、重档 36000；导入从 `srgbClr` 回填 `shadowColor`，缺失或非法值回落 `#1F262E`。边框 5px 写 `a:ln@w="63500"`。
+- 验收：`cargo test` **28 项全绿**（新增 `exports_and_imports_image_shadow_color`，断言 160×120 / 重阴影 / 砖红导出 `srgbClr val="B03A2E"` 与导入 `#B03A2E`），`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测边框 5px + 砖红重阴影：`box-shadow` 为 `rgb(46,107,79) 0 0 0 5px, rgba(176,58,46,.32) 0 10px 28px`，`data-shadow=2`、`data-shadow-color=#B03A2E`，active 文案「5px / 重 / 阴影颜色：砖红」；五档按钮全部可见，`scrollWidth==clientWidth==1440`，控制台 0 错误；导出 docx 成功。
+- 截图：`Review-suite/penna-shadow.png`。
+- 重建产物：`Penna_1.24.0.exe`（4,820,992 B，SHA-256 `36AEE606D99C0CB961E4C0BC44B6AB9719DEA844AD068A30D7234EAA18A159D4`）、`Penna_1.24.0_x64-setup.exe`（2,048,232 B，`970C084B0DB66D6DB3E7F648E88C436CD319DA2448BEA50F370008D7A727863C`）。
+- 边界：阴影颜色只作用于外投影，不改变边框色；5px 为最粗档，仍不提供任意线宽、线型（虚线 / 双线）；导入的自定义阴影色会保留，色板只对六种预设显示选中态。
+
+*小方工作室 · Penna 1.24.0 · 边框五档与阴影六色 ｜ 2026-12-07*
+
+### 图片边框线型（1.25.0）
+
+- 边框新增四种线型：实线 / 虚线 / 点线 / 双线，与 0/1/2/3/5px 五档线宽、六色色板自由组合；无边框时点线型会自动补 1px（双线补 3px，保证双线可见）。
+- 画布改用 `outline` 画边框：不占布局、不推挤正文，虚线 / 点线 / 双线都能保持真实间距，圆角、外阴影、透明度继续叠加。
+- 导出 docx：虚线写 `<a:prstDash val="dash"/>`，点线写 `sysDot`，双线写 `<a:ln cmpd="dbl">`；导入按 `prstDash` 与 `cmpd` 回填 `borderStyle`。
+- 验收：`cargo test` **29 项全绿**（新增 `exports_and_imports_image_border_style`，断言 3px 靛蓝虚线导出 `prstDash val="dash"` 与导入 `dashed`），`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 3px 靛蓝虚线 + 砖红轻阴影：`outline` 为 `2.66667px dashed rgb(31,78,121)`，`box-shadow` 为 `rgba(176,58,46,.22) 0 4px 12px`，`data-border-style=dashed`，active 文案「虚线 / 3px」；四种线型按钮全部可见，`scrollWidth==clientWidth==1440`，控制台 0 错误；导出 docx 成功。
+- 截图：`Review-suite/penna-border-style.png`。
+- 重建产物：`Penna_1.25.0.exe`（4,823,552 B，SHA-256 `5CD21F6A76B210160D1DB88039593B9936C61DB021A7FD41FEBBFC17CCCF403F`）、`Penna_1.25.0_x64-setup.exe`（2,049,010 B，`D2E0957446534FADB58C4E6B87AACC001CAEA6C80EA7049180787B0AC5524238`）。
+- 边界：双线在 1px 下会退化成单线，选双线会自动提到 3px；`outline` 的线型由 Chromium 绘制，Word 中 `sysDot` 的点距可能与画布略有差异；仍不提供圆点 / 方点端点与任意虚线节奏。
+
+*小方工作室 · Penna 1.25.0 · 图片边框线型 ｜ 2026-12-07*
+
+### 图片精确尺寸（1.26.0）
+
+- 图片设置新增宽、高两个数字输入框，可直接填像素；宽 16–1212px、高 16–4000px，改宽自动按当前图片比例算高，改高也会反算宽，右侧常驻「等比」标记。
+- 比例优先取当前图片的宽高，缺失时回退到原图自然尺寸；原有 25% / 50% / 75% / 100% / 原始五个快捷档继续保留，两套入口共用同一组 `width / height` 属性。
+- 验收：`cargo test` 29 项全绿，`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 460×279 图片输入宽 320 后自动变 320×194，再输入高 240 自动反算 396×240；画布计算尺寸 396×240.427px，输入框与节点属性一致；`scrollWidth==clientWidth==1440`，控制台 0 错误；导出 docx 成功。
+- 截图：`Review-suite/penna-size.png`。
+- 边界：数字输入只做等比缩放，不提供拉伸变形；宽度上限按两倍版心控制，避免误输入把版面撑爆。
+
+*小方工作室 · Penna 1.26.0 · 图片精确尺寸 ｜ 2026-12-07*
+
+### 图片微调角度（1.27.0）
+
+- 图片设置新增「角度」滑杆，范围 -180°–180°、步进 5°，右侧实时度数 + 「归零」；只做画布旋转，不重采样像素，90° 旋转 / 翻转按钮与边框、阴影、圆角、透明度继续叠加。
+- 导出 docx 写 `<a:xfrm rot="…">`，单位为 1/60000 度，15° 写 `rot="900000"`；导入把 `rot` 归一化到 -180°–180° 后回填 `angle`。
+- 验收：`cargo test` **30 项全绿**（新增 `exports_and_imports_image_angle`，断言 15° 导出 `rot="900000"` 与导入 15.0），`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测 15° 时计算样式 `matrix(0.965926, 0.258819, -0.258819, 0.965926, 0, 0)`，`data-angle=15`、滑杆 15、标签 15°；图片设置弹层高度 807px、可滚动区 846px，角度行在首屏可见；`scrollWidth==clientWidth==1440`，控制台 0 错误；导出 docx 成功。
+- 截图：`Review-suite/penna-angle.png`。
+- 边界：任意角度旋转不改变图片占位与 docx extent，只改 `rot`；旋转后选中框仍按未旋转矩形计算，极端角度可能压到相邻文字，属 Word 同类行为。
+
+*小方工作室 · Penna 1.27.0 · 图片微调角度 ｜ 2026-12-07*
+
+### 文档统计面板（1.28.0）
+
+- 状态栏「字数」改为可点按钮，弹出文档统计：字数、字符（不计空格）、字符（计空格）、段落、标题、图片、表格、页数，以及当前选区的字符数（不计空格）；再点一次或点「关闭」收起。
+- 统计直接遍历当前 Tiptap 文档树，表格内段落、图片节点都计入；正文提取用 `textBetween(0, size, "\n", "\n")`，与保存 / 导出使用的文档内容同源，不做二次缓存。
+- 验收：`cargo test` 30 项全绿，`npx tsc --noEmit`、`npx tauri build` 通过。CDP 实测含 1 个标题、3 段正文、1 张图、1 张 2×2 表的文档，面板显示字数 47 / 字符 64 / 计空格 76 / 段落 7 / 标题 1 / 图片 1 / 表格 1 / 页数 1，状态栏同步「字数 47」；「关闭」后面板消失；`scrollWidth==clientWidth==1440`，控制台 0 错误。
+- 截图：`Review-suite/penna-stats.png`。
+- 边界：段落数包含表格单元格内的段落，与 Word「段落」口径可能相差表格内段落；统计按当前文档即时计算，不含批注、脚注和页眉页脚文本。
+
+*小方工作室 · Penna 1.28.0 · 文档统计面板 ｜ 2026-12-07*
+
+### 选区字数与阅读时长（1.29.1）
+
+- 状态栏「字数 47」右侧新增选区徽标：选中文字后显示「选中 N 字」（不计空格），清空选区自动消失，不用打开统计面板也能看到。
+- 统计面板新增第 9 行「阅读时长」：按 300 字 / 分钟估算，不足 150 字显示「不到 1 分钟」，其余显示「约 N 分钟」；口径与字数一致。
+- 选区字数用 Tiptap `selectionUpdate` / `update` 回调维护，渲染时只读 React 状态，不再在 render 里直接读 `editor.state`；这条改动修掉了 setContent 瞬间读空 state 导致编辑器卸载的隐患。
+- MCP 侧 `penna_word_count` 同步扩成字数、字符、段落、标题、图片、表格、阅读时长七项；新增字段为增量，不破坏旧调用方。实跑 `M3-导入.docx`：字数 1204 / 字符 1422 / 段落 48 / 标题 4 / 图片 1 / 表格 2 / 阅读时长「约 5 分钟」，`isError:false`。
+- 验收：`cargo test` 30 项全绿，`npx tsc --noEmit`、`npx tauri build` 通过。CDP 鼠标拖选第一段后，状态栏显示「选中 29 字」，统计面板显示「选中 29 个字符（不计空格）」与「阅读时长 不到 1 分钟」；`scrollWidth==clientWidth==1440`，控制台 0 错误。
+- 截图：`Review-suite/penna-stats.png`（已更新为 1.29 统计面板 + 选区徽标）。
+- 边界：阅读时长是 300 字 / 分钟的粗略估算，不按英文单词或专业阅读速度区分；选区内表格、图片只计文字字符，不计图片。
+
+*小方工作室 · Penna 1.30.0 · 最近文档单条移除 ｜ 2026-12-07*
+## 1.30.0 最近文档单条移除（2026-12-07）
+
+- 欢迎页最近文档卡新增悬停「×」，点击只从本地最近列表移除，不动磁盘上的 `.docx`；提示「已从最近文档移除，磁盘上的文件没有动」。
+- 卡片从 `<button>` 改为可聚焦的 `div role="button"`，支持 Enter / 空格打开；移除按钮独立成兄弟节点，避免嵌套交互元素。
+- 验收：注入两条最近文档，悬停首条时「×」可见；移除后只剩「样张二」，`localStorage["penna:recent"]` 同步只剩一条，底部提示出现，横向溢出 0。
+- 发布件：`Penna_1.30.0.exe`（4,826,624 B，SHA-256 `18950D393767FEC73DA420F71550B38011DDEAF2F34816D7F9FE9440AF29CFA5`）、`Penna_1.30.0_x64-setup.exe`（2,051,752 B，`38D19D62F623B819F07459302A612F23AE6766CF656C335CA9F4137332A072E4`）。

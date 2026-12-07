@@ -2,8 +2,10 @@ import { NodeSelection } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/core";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icons";
 import { bakeImageTransform } from "../editor/imageTransform";
+import { imageFileToDataUrl } from "../editor/imageFile";
 
 type Popover = "color" | "highlight" | "table" | "link" | "image" | null;
 
@@ -25,6 +27,31 @@ const HIGHLIGHTS = [
   { value: "#d0ebff", label: "天蓝" },
   { value: "#e5dbff", label: "淡紫" },
 ];
+const IMAGE_BORDER_COLORS = [
+  { value: "#2A1E14", label: "墨黑" },
+  { value: "#1F4E79", label: "靛蓝" },
+  { value: "#0E7C6B", label: "青绿" },
+  { value: "#B03A2E", label: "砖红" },
+  { value: "#A67C00", label: "赭金" },
+  { value: "#7A8394", label: "石墨" },
+];
+const IMAGE_CROP_RATIOS = [
+  { label: "1:1", w: 1, h: 1 },
+  { label: "4:3", w: 4, h: 3 },
+  { label: "3:2", w: 3, h: 2 },
+  { label: "16:9", w: 16, h: 9 },
+  { label: "3:4", w: 3, h: 4 },
+  { label: "9:16", w: 9, h: 16 },
+];
+
+function loadImageElement(src: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new window.Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("图片解码失败"));
+    image.src = src;
+  });
+}
 const FONT_SIZES = [
   { value: "", label: "默认" },
   { value: "12px", label: "12" },
@@ -70,6 +97,25 @@ export function FormatBar({
   const [imageIndex, setImageIndex] = useState<number | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState("");
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const [imagePaneOpen, setImagePaneOpen] = useState(false);
+  const [cropRatio, setCropRatio] = useState(IMAGE_CROP_RATIOS[0]);
+  const [cropAnchor, setCropAnchor] = useState({ x: 0.5, y: 0.5 });
+  const [cropNatural, setCropNatural] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    if (!open) setCropOpen(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!imagePaneOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setImagePaneOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [imagePaneOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -122,13 +168,28 @@ export function FormatBar({
   const imageHit = locateImage();
   const imageNode = imageHit?.node ?? null;
   const imageAttrs = imageNode?.type.name === "image" ? imageNode.attrs : {};
+  const docImages: { node: PMNode; position: number; index: number }[] = [];
+  editor.state.doc.descendants((node, position) => {
+    if (node.type.name === "image") docImages.push({ node, position, index: docImages.length });
+  });
+  const selectDocumentImage = (position: number, index: number) => {
+    editor.chain().focus().setNodeSelection(position).scrollIntoView().run();
+    setImageIndex(index);
+  };
   const imageWidth = Number(imageAttrs.width) || 0;
   const imageHeight = Number(imageAttrs.height) || 0;
   const imageRotation = Number(imageAttrs.rotation) || 0;
+  const imageAngle = Math.max(-180, Math.min(180, Number(imageAttrs.angle ?? 0)));
   const imageFlipH = !!imageAttrs.flipH;
   const imageFlipV = !!imageAttrs.flipV;
   const imageWrap = String(imageAttrs.wrap || "inline");
   const imageBorder = Number(imageAttrs.borderWidth || 0);
+  const imageBorderStyle = String(imageAttrs.borderStyle || "solid");
+  const imageBorderColor = String(imageAttrs.borderColor || "#2A1E14").toUpperCase();
+  const imageShadow = Math.max(0, Math.min(2, Number(imageAttrs.shadow || 0)));
+  const imageShadowColor = String(imageAttrs.shadowColor || "#1F262E").toUpperCase();
+  const imageRadius = Math.max(0, Math.min(64, Number(imageAttrs.radius || 0)));
+  const imageOpacity = Math.max(10, Math.min(100, Number(imageAttrs.opacity ?? 100)));
   const textWidth = Math.max(1, editor.view.dom.clientWidth);
   const imagePercent = imageWidth ? Math.round((imageWidth / textWidth) * 100) : 0;
   const currentSize = (editor.getAttributes("textStyle").fontSize as string | undefined) ?? "";
@@ -166,27 +227,149 @@ export function FormatBar({
       updateImageAttrs({ width: null, height: null });
       return;
     }
-    const domImage =
-      imageIndex == null ? null : (editor.view.dom.querySelectorAll("img.doc-image")[imageIndex] as HTMLImageElement | null);
-    const ratio =
-      imageWidth && imageHeight
-        ? imageHeight / imageWidth
-        : domImage?.naturalWidth
-          ? domImage.naturalHeight / domImage.naturalWidth
-          : 300 / 520;
+    const ratio = imageRatio();
     const width = Math.max(80, Math.round((textWidth * percent) / 100));
     const height = Math.max(1, Math.round(width * ratio));
     updateImageAttrs({ width, height });
+  };
+
+  const imageRatio = () => {
+    if (imageWidth && imageHeight) return imageHeight / imageWidth;
+    const domImage =
+      imageIndex == null ? null : (editor.view.dom.querySelectorAll("img.doc-image")[imageIndex] as HTMLImageElement | null);
+    if (domImage?.naturalWidth) return domImage.naturalHeight / domImage.naturalWidth;
+    return 300 / 520;
+  };
+
+  const setImageDimension = (side: "width" | "height", raw: string) => {
+    const value = Math.round(Number(raw));
+    if (!Number.isFinite(value) || value <= 0) return;
+    const ratio = imageRatio();
+    if (side === "width") {
+      const width = Math.max(16, Math.min(Math.round(textWidth * 2), value));
+      const height = Math.max(1, Math.round(width * ratio));
+      updateImageAttrs({ width, height });
+    } else {
+      const height = Math.max(16, Math.min(4000, value));
+      const width = Math.max(1, Math.round(height / ratio));
+      updateImageAttrs({ width, height });
+    }
   };
 
   const setImageAlign = (align: "left" | "center" | "right") => {
     updateImageAttrs({ align });
   };
 
-  const setImageWrap = (wrap: "inline" | "square" | "topAndBottom") => {
+  const replaceImage = async (file: File | null) => {
+    if (!file || imageBusy) return;
+    setImageBusy(true);
+    setImageError("");
+    try {
+      const picked = await imageFileToDataUrl(file);
+      const hit = locateImage();
+      if (!hit) throw new Error("图片已不在文档中");
+      const ratio = picked.height / Math.max(1, picked.width);
+      const width = imageWidth || Math.min(picked.width, textWidth);
+      const height = Math.max(1, Math.round(width * ratio));
+      editor.view.dispatch(
+        editor.state.tr.setNodeMarkup(hit.position, undefined, {
+          ...hit.node.attrs,
+          src: picked.src,
+          originalSrc: null,
+          rotation: 0,
+          flipH: false,
+          flipV: false,
+          width,
+          height,
+        }),
+      );
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImageBusy(false);
+      if (replaceInputRef.current) replaceInputRef.current.value = "";
+    }
+  };
+
+  const removeImage = () => {
+    const hit = locateImage();
+    if (!hit) return;
+    editor.view.dispatch(editor.state.tr.delete(hit.position, hit.position + hit.node.nodeSize));
+    setOpen(null);
+    setImageIndex(null);
+  };
+
+  const openCrop = () => {
+    if (!imageNode || imageNode.type.name !== "image") return;
+    const domImage =
+      imageIndex == null ? null : (editor.view.dom.querySelectorAll("img.doc-image")[imageIndex] as HTMLImageElement | null);
+    setCropRatio(IMAGE_CROP_RATIOS[0]);
+    setCropAnchor({ x: 0.5, y: 0.5 });
+    setCropNatural({
+      width: domImage?.naturalWidth || imageWidth || 1,
+      height: domImage?.naturalHeight || imageHeight || 1,
+    });
+    setCropOpen(true);
+  };
+
+  const applyCrop = async () => {
+    if (imageBusy) return;
+    const hit = locateImage();
+    if (!hit) return;
+    setImageBusy(true);
+    setImageError("");
+    try {
+      const source = await loadImageElement(String(hit.node.attrs.src || ""));
+      const sourceWidth = source.naturalWidth || source.width;
+      const sourceHeight = source.naturalHeight || source.height;
+      if (!sourceWidth || !sourceHeight) throw new Error("图片没有有效尺寸");
+      const target = cropRatio.w / cropRatio.h;
+      let cropWidth = sourceWidth;
+      let cropHeight = sourceHeight;
+      if (sourceWidth / sourceHeight > target) {
+        cropWidth = sourceHeight * target;
+      } else {
+        cropHeight = sourceWidth / target;
+      }
+      const offsetX = (sourceWidth - cropWidth) * cropAnchor.x;
+      const offsetY = (sourceHeight - cropHeight) * cropAnchor.y;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(cropWidth));
+      canvas.height = Math.max(1, Math.round(cropHeight));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("无法创建裁剪画布");
+      context.drawImage(source, offsetX, offsetY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+      const original = String(hit.node.attrs.src || "");
+      const mime = original.startsWith("data:image/jpeg") ? "image/jpeg" : "image/png";
+      const src = canvas.toDataURL(mime, 0.94);
+      const width = imageWidth || Math.min(canvas.width, textWidth);
+      const height = Math.max(1, Math.round((width * canvas.height) / canvas.width));
+      editor.view.dispatch(
+        editor.state.tr.setNodeMarkup(hit.position, undefined, {
+          ...hit.node.attrs,
+          src,
+          originalSrc: null,
+          rotation: 0,
+          flipH: false,
+          flipV: false,
+          width,
+          height,
+        }),
+      );
+      setCropOpen(false);
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  const setImageWrap = (wrap: "inline" | "square" | "topAndBottom" | "behind" | "front") => {
     const align = String(imageAttrs.align || "center");
     if (wrap === "square" && align === "center") {
       updateImageAttrs({ wrap, align: "left" });
+    } else if (wrap === "behind" || wrap === "front") {
+      updateImageAttrs({ wrap, align: "center" });
     } else {
       updateImageAttrs({ wrap });
     }
@@ -496,6 +679,15 @@ export function FormatBar({
                   <span>{imageWidth ? `宽 ${imageWidth}px` : "原始尺寸"}</span>
                   <span>版心 {textWidth}px</span>
                 </div>
+                <div className="fmt-pop-title image-align-title">替代文字</div>
+                <input
+                  className="image-alt-input"
+                  value={String(imageAttrs.alt || "")}
+                  maxLength={160}
+                  placeholder="替代文字（导出为 Word 图片说明）"
+                  aria-label="图片替代文字"
+                  onChange={(event) => updateImageAttrs({ alt: event.target.value })}
+                />
                 <div className="image-size-grid">
                   {[
                     { label: "25%", value: 25 },
@@ -512,6 +704,80 @@ export function FormatBar({
                       {item.label}
                     </button>
                   ))}
+                </div>
+                <div className="image-dimensions">
+                  <label className="image-dim-field">
+                    <span>宽</span>
+                    <input
+                      type="number"
+                      min={16}
+                      max={Math.round(textWidth * 2)}
+                      value={imageWidth || ""}
+                      placeholder="原始"
+                      aria-label="图片宽度像素"
+                      onChange={(event) => setImageDimension("width", event.target.value)}
+                    />
+                  </label>
+                  <label className="image-dim-field">
+                    <span>高</span>
+                    <input
+                      type="number"
+                      min={16}
+                      max={4000}
+                      value={imageHeight || ""}
+                      placeholder="原始"
+                      aria-label="图片高度像素"
+                      onChange={(event) => setImageDimension("height", event.target.value)}
+                    />
+                  </label>
+                  <span className="image-size-lock active" title="宽高联动，按原图比例缩放">等比</span>
+                </div>
+                <div className="image-angle">
+                  <span>角度</span>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={5}
+                    value={imageAngle}
+                    aria-label="图片微调角度"
+                    onChange={(event) => updateImageAttrs({ angle: Number(event.target.value) })}
+                  />
+                  <strong>{imageAngle}°</strong>
+                  <button onClick={() => updateImageAttrs({ angle: 0 })} disabled={!imageAngle}>归零</button>
+                </div>
+                <div className="image-actions">
+                  <button
+                    className="image-action"
+                    onClick={() => replaceInputRef.current?.click()}
+                    disabled={imageBusy}
+                    title="换一张图，保留宽度、对齐、环绕、边框和透明度"
+                  >
+                    替换图片
+                  </button>
+                  <button className="image-action danger" onClick={removeImage} disabled={imageBusy} title="从文档中删除这张图片">
+                    删除图片
+                  </button>
+                  <input
+                    ref={replaceInputRef}
+                    className="image-replace-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(event) => void replaceImage(event.target.files?.[0] ?? null)}
+                  />
+                </div>
+                <div className="image-tools-row">
+                  <button onClick={openCrop} disabled={imageBusy}>
+                    裁剪图片…
+                  </button>
+                  <button
+                    onClick={() => {
+                      setOpen(null);
+                      setImagePaneOpen(true);
+                    }}
+                  >
+                    选择窗格…
+                  </button>
                 </div>
                 <div className="fmt-pop-title image-align-title">对齐</div>
                 <div className="align-toggle" role="group" aria-label="图片对齐">
@@ -537,14 +803,94 @@ export function FormatBar({
                     上下型
                   </button>
                 </div>
+                <div className="align-toggle image-layer" role="group" aria-label="图片叠放层次">
+                  <button className={imageWrap === "behind" ? "active" : ""} onClick={() => setImageWrap("behind")}>
+                    衬于文字下方
+                  </button>
+                  <button className={imageWrap === "front" ? "active" : ""} onClick={() => setImageWrap("front")}>
+                    浮于文字上方
+                  </button>
+                </div>
                 {imageWrap === "square" ? <div className="image-hint">环绕方向跟随下方左 / 右对齐，导出 docx 保留浮动</div> : null}
                 {imageWrap === "topAndBottom" ? <div className="image-hint">图片独占行、居中，正文只在图片上方和下方排列</div> : null}
+                {imageWrap === "behind" ? <div className="image-hint">图片浮在当前段落位置，正文从图片上层覆盖；导出 docx 写 behindDoc=1 与 wrapNone</div> : null}
+                {imageWrap === "front" ? <div className="image-hint">图片浮在当前段落位置并盖住正文；导出 docx 写 behindDoc=0 与 wrapNone</div> : null}
                 <div className="fmt-pop-title image-align-title">边框</div>
                 <div className="align-toggle image-border" role="group" aria-label="图片边框">
                   <button className={imageBorder === 0 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 0 })}>无</button>
-                  <button className={imageBorder === 1 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 1 })}>细</button>
-                  <button className={imageBorder === 3 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 3 })}>粗</button>
+                  <button className={imageBorder === 1 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 1 })}>1px</button>
+                  <button className={imageBorder === 2 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 2 })}>2px</button>
+                  <button className={imageBorder === 3 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 3 })}>3px</button>
+                  <button className={imageBorder === 5 ? "active" : ""} onClick={() => updateImageAttrs({ borderWidth: 5 })}>5px</button>
                 </div>
+                <div className="align-toggle image-border-style" role="group" aria-label="图片边框线型">
+                  {[
+                    { label: "实线", value: "solid" },
+                    { label: "虚线", value: "dashed" },
+                    { label: "点线", value: "dotted" },
+                    { label: "双线", value: "double" },
+                  ].map((item) => (
+                    <button
+                      key={item.value}
+                      className={imageBorderStyle === item.value ? "active" : ""}
+                      onClick={() => updateImageAttrs({
+                        borderStyle: item.value,
+                        borderWidth: imageBorder || (item.value === "double" ? 3 : 1),
+                      })}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="image-colors" role="group" aria-label="图片边框颜色">
+                  {IMAGE_BORDER_COLORS.map((color) => (
+                    <button
+                      key={color.value}
+                      className={imageBorderColor === color.value ? "active" : ""}
+                      style={{ background: color.value }}
+                      title={`边框颜色：${color.label}`}
+                      aria-label={`边框颜色：${color.label}`}
+                      onClick={() => updateImageAttrs({ borderColor: color.value, borderWidth: imageBorder || 1 })}
+                    />
+                  ))}
+                </div>
+                <div className="fmt-pop-title image-align-title">圆角</div>
+                <div className="align-toggle image-radius" role="group" aria-label="图片圆角">
+                  <button className={imageRadius === 0 ? "active" : ""} onClick={() => updateImageAttrs({ radius: 0 })}>直角</button>
+                  <button className={imageRadius === 8 ? "active" : ""} onClick={() => updateImageAttrs({ radius: 8 })}>小圆角</button>
+                  <button className={imageRadius === 18 ? "active" : ""} onClick={() => updateImageAttrs({ radius: 18 })}>大圆角</button>
+                </div>
+                <div className="fmt-pop-title image-align-title">阴影</div>
+                <div className="align-toggle image-shadow" role="group" aria-label="图片阴影">
+                  <button className={imageShadow === 0 ? "active" : ""} onClick={() => updateImageAttrs({ shadow: 0 })}>无</button>
+                  <button className={imageShadow === 1 ? "active" : ""} onClick={() => updateImageAttrs({ shadow: 1 })}>轻</button>
+                  <button className={imageShadow === 2 ? "active" : ""} onClick={() => updateImageAttrs({ shadow: 2 })}>重</button>
+                </div>
+                <div className="image-colors image-shadow-colors" role="group" aria-label="图片阴影颜色">
+                  {IMAGE_BORDER_COLORS.map((color) => (
+                    <button
+                      key={color.value}
+                      className={imageShadowColor === color.value ? "active" : ""}
+                      style={{ background: color.value }}
+                      title={`阴影颜色：${color.label}`}
+                      aria-label={`阴影颜色：${color.label}`}
+                      onClick={() => updateImageAttrs({ shadowColor: color.value, shadow: imageShadow || 1 })}
+                    />
+                  ))}
+                </div>
+                <div className="fmt-pop-title image-align-title">
+                  不透明度 <span className="image-opacity-value">{imageOpacity}%</span>
+                </div>
+                <input
+                  className="image-opacity-range"
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={imageOpacity}
+                  aria-label="图片不透明度"
+                  onChange={(event) => updateImageAttrs({ opacity: Number(event.target.value) })}
+                />
                 <div className="fmt-pop-title image-align-title">旋转与翻转</div>
                 <div className="align-toggle image-transform" role="group" aria-label="图片旋转与翻转">
                   <button onClick={() => rotateImage(-90)} disabled={imageBusy} title="逆时针旋转 90°">
@@ -581,6 +927,115 @@ export function FormatBar({
                 {imageError ? <div className="image-hint image-error">{imageError}</div> : null}
                 <div className="image-hint">旋转和翻转会写进像素，导出的 Word 与屏幕一致。</div>
               </div>
+            ) : null}
+            {cropOpen && imageNode?.type.name === "image" ? createPortal(
+              <div
+                className="image-crop-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setCropOpen(false);
+                }}
+              >
+                <div className="image-crop-card" role="dialog" aria-label="裁剪图片">
+                  <div className="image-crop-head">
+                    <strong>裁剪图片</strong>
+                    <span>像素级裁剪，应用后可 Ctrl+Z 撤销</span>
+                  </div>
+                  <div className="image-crop-preview">
+                    <div
+                      className="image-crop-frame"
+                      style={{
+                        width: Math.round(Math.min(360, (240 * cropRatio.w) / cropRatio.h)),
+                        height: Math.round(Math.min(240, (360 * cropRatio.h) / cropRatio.w)),
+                      }}
+                    >
+                      <img
+                        src={String(imageAttrs.src || "")}
+                        alt=""
+                        style={{ objectPosition: `${cropAnchor.x * 100}% ${cropAnchor.y * 100}%` }}
+                        onLoad={(event) => {
+                          const image = event.currentTarget;
+                          setCropNatural({ width: image.naturalWidth || 1, height: image.naturalHeight || 1 });
+                        }}
+                      />
+                      <div className="image-crop-grid" aria-hidden="true">
+                        <i /><i /><i /><i />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="image-crop-source">
+                    原图 {cropNatural.width} × {cropNatural.height}px ｜ 输出保持当前显示宽度 {imageWidth || "版心"}px
+                  </div>
+                  <div className="fmt-pop-title image-align-title">裁剪比例</div>
+                  <div className="image-crop-ratios">
+                    {IMAGE_CROP_RATIOS.map((ratio) => (
+                      <button
+                        key={ratio.label}
+                        className={cropRatio.label === ratio.label ? "active" : ""}
+                        onClick={() => setCropRatio(ratio)}
+                      >
+                        {ratio.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fmt-pop-title image-align-title">取景位置</div>
+                  <div className="image-crop-anchors" role="group" aria-label="裁剪取景位置">
+                    {[0, 0.5, 1].map((y) =>
+                      [0, 0.5, 1].map((x) => (
+                        <button
+                          key={`${x}-${y}`}
+                          className={cropAnchor.x === x && cropAnchor.y === y ? "active" : ""}
+                          title={`${y === 0 ? "上" : y === 0.5 ? "中" : "下"}${x === 0 ? "左" : x === 0.5 ? "中" : "右"}`}
+                          onClick={() => setCropAnchor({ x, y })}
+                        >
+                          <span style={{ left: `${x * 100}%`, top: `${y * 100}%` }} />
+                        </button>
+                      )),
+                    )}
+                  </div>
+                  <div className="image-crop-actions">
+                    <button onClick={() => setCropOpen(false)} disabled={imageBusy}>取消</button>
+                    <button className="primary" onClick={() => void applyCrop()} disabled={imageBusy}>
+                      {imageBusy ? "裁剪中…" : "应用裁剪"}
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body,
+            ) : null}
+            {imagePaneOpen ? createPortal(
+              <aside className="image-pane" aria-label="选择窗格">
+                <div className="image-pane-head">
+                  <div>
+                    <strong>选择窗格</strong>
+                    <span>{docImages.length} 张图片</span>
+                  </div>
+                  <button onClick={() => setImagePaneOpen(false)} title="关闭选择窗格">×</button>
+                </div>
+                <div className="image-pane-list">
+                  {docImages.map((item) => {
+                    const wrap = String(item.node.attrs.wrap || "inline");
+                    const label =
+                      wrap === "behind" ? "衬于文字下方" : wrap === "front" ? "浮于文字上方" : wrap === "square" ? "四周环绕" : wrap === "topAndBottom" ? "上下型" : "嵌入型";
+                    return (
+                      <button
+                        key={`${item.position}-${item.index}`}
+                        className={imageIndex === item.index ? "active" : ""}
+                        onClick={() => selectDocumentImage(item.position, item.index)}
+                      >
+                        <img src={String(item.node.attrs.src || "")} alt="" />
+                        <span className="image-pane-meta">
+                          <b>图片 {item.index + 1}</b>
+                          <small>{Number(item.node.attrs.width) || "?"} × {Number(item.node.attrs.height) || "?"} px</small>
+                          <small>{label}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {docImages.length === 0 ? <div className="image-pane-empty">文档里还没有图片</div> : null}
+                </div>
+                <div className="image-pane-foot">点选即可选中，衬于文字下方的图片也能直接选中。按 Esc 关闭。</div>
+              </aside>,
+              document.body,
             ) : null}
           </div>
         </div>

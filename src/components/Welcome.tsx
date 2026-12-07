@@ -9,6 +9,7 @@ type Props = {
   onNew: () => void;
   onOpen: () => void;
   onOpenRecent: (item: RecentDocument) => void;
+  onRemoveRecent: (path: string) => void;
   busy?: boolean;
   error?: string | null;
 };
@@ -24,7 +25,7 @@ function MiniPage({ lines = 5 }: { lines?: number }) {
   );
 }
 
-export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: Props) {
+export function Welcome({ recents, onNew, onOpen, onOpenRecent, onRemoveRecent, busy, error }: Props) {
   return (
     <div className="welcome" data-phase="welcome">
       <header className="welcome-bar">
@@ -103,14 +104,36 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, busy, error }: P
           ) : (
             <div className="recent-grid">
               {recents.map((item) => (
-                <button key={item.path} className="recent-card" onClick={() => onOpenRecent(item)} title={item.path}>
-                  <div className="recent-thumb"><MiniPage lines={5} /></div>
-                  <div className="recent-meta">
-                    <strong>{item.title}</strong>
-                    <span>{item.words} 字 · {formatTime(item.updated)}</span>
+                <div key={item.path} className="recent-card-wrap">
+                  <div
+                    className="recent-card"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenRecent(item)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onOpenRecent(item);
+                      }
+                    }}
+                    title={item.path}
+                  >
+                    <div className="recent-thumb"><MiniPage lines={5} /></div>
+                    <div className="recent-meta">
+                      <strong>{item.title}</strong>
+                      <span>{item.words} 字 · {formatTime(item.updated)}</span>
+                    </div>
+                    <span className="recent-open"><Icon name="pen" size={16} /></span>
                   </div>
-                  <span className="recent-open"><Icon name="pen" size={16} /></span>
-                </button>
+                  <button
+                    className="recent-remove"
+                    title="从最近文档移除"
+                    aria-label={`从最近文档移除 ${item.title}`}
+                    onClick={() => onRemoveRecent(item.path)}
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
               <button className="recent-new" onClick={onNew}>
                 <Icon name="plus" />

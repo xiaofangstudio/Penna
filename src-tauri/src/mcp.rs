@@ -212,6 +212,11 @@ fn word_count(arguments: &Value) -> Result<Value, String> {
         "title": package.title,
         "words": words,
         "chars": chars,
+        "paragraphs": count_nodes(&package.document, "paragraph"),
+        "headings": count_nodes(&package.document, "heading"),
+        "images": count_nodes(&package.document, "image"),
+        "tables": count_nodes(&package.document, "table"),
+        "reading": if words < 150 { "不到 1 分钟".to_string() } else { format!("约 {} 分钟", (words + 299) / 300) },
     }))
 }
 

@@ -589,6 +589,17 @@ fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap
         "topAndBottom"
     } else if node.descendants().any(|child| child.has_tag_name((WP_NS, "wrapSquare"))) {
         "square"
+    } else if node.descendants().any(|child| child.has_tag_name((WP_NS, "wrapNone"))) {
+        let behind_doc = node
+            .attribute("behindDoc")
+            .or_else(|| {
+                node.descendants()
+                    .find(|child| child.has_tag_name((WP_NS, "anchor")))
+                    .and_then(|anchor| anchor.attribute("behindDoc"))
+            })
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        if behind_doc { "behind" } else { "front" }
     } else {
         "inline"
     };
@@ -606,17 +617,109 @@ fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap
         .and_then(|value| value.parse::<f64>().ok())
         .map(|emu| (emu / 12700.0 * 10.0).round() / 10.0)
         .unwrap_or(0.0);
+    let border_color = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "ln")))
+        .and_then(|line| line.descendants().find(|child| child.has_tag_name((A_NS, "srgbClr"))))
+        .and_then(|child| child.attribute("val"))
+        .map(|value| format!("#{}", value.trim_start_matches('#').to_uppercase()))
+        .filter(|value| value.len() == 7 && value[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
+        .unwrap_or_else(|| "#2A1E14".to_string());
+    let border_style = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "ln")))
+        .map(|line| {
+            if line.attribute("cmpd") == Some("dbl") {
+                "double"
+            } else if line
+                .descendants()
+                .any(|child| child.has_tag_name((A_NS, "prstDash")) && child.attribute("val") == Some("dash"))
+            {
+                "dashed"
+            } else if line.descendants().any(|child| {
+                child.has_tag_name((A_NS, "prstDash"))
+                    && matches!(child.attribute("val"), Some("sysDot") | Some("dot"))
+            }) {
+                "dotted"
+            } else {
+                "solid"
+            }
+        })
+        .unwrap_or("solid");
+    let radius = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "prstGeom")))
+        .filter(|child| child.attribute("prst") == Some("roundRect"))
+        .map(|geometry| {
+            let adj = geometry
+                .descendants()
+                .find(|child| child.has_tag_name((A_NS, "gd")) && child.attribute("name") == Some("adj"))
+                .and_then(|child| child.attribute("fmla"))
+                .and_then(|formula| formula.split_whitespace().last())
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(16_667.0);
+            (adj / 100_000.0 * width.min(height)).round().clamp(0.0, 64.0)
+        })
+        .unwrap_or(0.0);
+    let angle = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "xfrm")))
+        .and_then(|xfrm| xfrm.attribute("rot"))
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|rot| {
+            let mut degrees = rot / 60_000.0;
+            while degrees > 180.0 {
+                degrees -= 360.0;
+            }
+            while degrees < -180.0 {
+                degrees += 360.0;
+            }
+            (degrees * 10.0).round() / 10.0
+        })
+        .unwrap_or(0.0);
+    let shadow = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "outerShdw")))
+        .and_then(|child| child.attribute("blurRad"))
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|blur| if blur >= 100_000.0 { 2.0 } else { 1.0 })
+        .unwrap_or(0.0);
+    let shadow_color = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "outerShdw")))
+        .and_then(|shadow| shadow.descendants().find(|child| child.has_tag_name((A_NS, "srgbClr"))))
+        .and_then(|child| child.attribute("val"))
+        .map(|value| format!("#{}", value.trim_start_matches('#').to_uppercase()))
+        .filter(|value| value.len() == 7 && value[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
+        .unwrap_or_else(|| "#1F262E".to_string());
+    let opacity = node
+        .descendants()
+        .find(|child| child.has_tag_name((A_NS, "alphaModFix")))
+        .and_then(|child| child.attribute("amt"))
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|amt| (amt / 1000.0).clamp(10.0, 100.0).round())
+        .unwrap_or(100.0);
+    let doc_pr = node.descendants().find(|child| child.has_tag_name((WP_NS, "docPr")));
+    let alt = doc_pr.and_then(|child| child.attribute("descr")).unwrap_or("").to_string();
+    let title = doc_pr.and_then(|child| child.attribute("title")).unwrap_or("").to_string();
     Some(json!({
         "type": "image",
         "attrs": {
             "src": format!("data:{mime};base64,{encoded}"),
-            "alt": null,
-            "title": null,
+            "alt": alt,
+            "title": title,
             "width": width,
             "height": height,
             "wrap": wrap,
             "align": align,
-            "borderWidth": border_width
+            "borderWidth": border_width,
+            "borderColor": border_color,
+            "borderStyle": border_style,
+            "radius": radius,
+            "angle": angle,
+            "shadow": shadow,
+            "shadowColor": shadow_color,
+            "opacity": opacity
         }
     }))
 }
@@ -1876,29 +1979,103 @@ fn render_image(node: &Value, ctx: &mut Ctx) -> String {
     let wrap = attrs.get("wrap").and_then(Value::as_str).unwrap_or("inline");
     let align = attrs.get("align").and_then(Value::as_str).unwrap_or("center");
     let border_width = attrs.get("borderWidth").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 24.0);
-    let line = if border_width > 0.0 {
+    let border_raw = attrs
+        .get("borderColor")
+        .and_then(Value::as_str)
+        .unwrap_or("#2A1E14")
+        .trim()
+        .trim_start_matches('#')
+        .to_uppercase();
+    let border_color = if border_raw.len() == 6 && border_raw.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        border_raw
+    } else {
+        "2A1E14".to_string()
+    };
+    let border_style = match attrs.get("borderStyle").and_then(Value::as_str).unwrap_or("solid") {
+        "dashed" => "dashed",
+        "dotted" => "dotted",
+        "double" => "double",
+        _ => "solid",
+    };
+    let shadow = attrs.get("shadow").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 2.0);
+    let shadow_raw = attrs
+        .get("shadowColor")
+        .and_then(Value::as_str)
+        .unwrap_or("#1F262E")
+        .trim()
+        .trim_start_matches('#')
+        .to_uppercase();
+    let shadow_color = if shadow_raw.len() == 6 && shadow_raw.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        shadow_raw
+    } else {
+        "1F262E".to_string()
+    };
+    let radius = attrs.get("radius").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 64.0);
+    let angle = attrs.get("angle").and_then(Value::as_f64).unwrap_or(0.0).clamp(-180.0, 180.0);
+    let rotation_attr = if angle.abs() > 0.01 {
+        format!(" rot=\"{}\"", (angle * 60_000.0).round() as i64)
+    } else {
+        String::new()
+    };
+    let radius_adj = ((radius / width.min(height)) * 100_000.0).round().clamp(0.0, 50_000.0) as i64;
+    let geometry = if radius > 0.0 {
+        format!("<a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val {radius_adj}\"/></a:avLst></a:prstGeom>")
+    } else {
+        "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_string()
+    };
+    let opacity = attrs.get("opacity").and_then(Value::as_f64).unwrap_or(100.0).clamp(10.0, 100.0);
+    let alt = esc(attrs.get("alt").and_then(Value::as_str).unwrap_or(""));
+    let title = esc(attrs.get("title").and_then(Value::as_str).unwrap_or(""));
+    let blip = if opacity < 100.0 {
         format!(
-            "<a:ln w=\"{}\"><a:solidFill><a:srgbClr val=\"2A1E14\"/></a:solidFill></a:ln>",
+            "<a:blip r:embed=\"{rel_id}\"><a:alphaModFix amt=\"{}\"/></a:blip>",
+            (opacity * 1000.0).round() as i64
+        )
+    } else {
+        format!("<a:blip r:embed=\"{rel_id}\"/>")
+    };
+    let line = if border_width > 0.0 {
+        let compound = if border_style == "double" { " cmpd=\"dbl\"" } else { "" };
+        let dash = match border_style {
+            "dashed" => "<a:prstDash val=\"dash\"/>",
+            "dotted" => "<a:prstDash val=\"sysDot\"/>",
+            _ => "",
+        };
+        format!(
+            "<a:ln w=\"{}\"{compound}><a:solidFill><a:srgbClr val=\"{border_color}\"/></a:solidFill>{dash}</a:ln>",
             (border_width * 12700.0).round() as i64
         )
     } else {
         String::new()
     };
+    let effect = if shadow >= 2.0 {
+        format!("<a:effectLst><a:outerShdw blurRad=\"152400\" dist=\"50800\" dir=\"5400000\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"{shadow_color}\"><a:alpha val=\"36000\"/></a:srgbClr></a:outerShdw></a:effectLst>")
+    } else if shadow >= 1.0 {
+        format!("<a:effectLst><a:outerShdw blurRad=\"76200\" dist=\"25400\" dir=\"5400000\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"{shadow_color}\"><a:alpha val=\"24000\"/></a:srgbClr></a:outerShdw></a:effectLst>")
+    } else {
+        String::new()
+    };
     let graphic = format!(
-        "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rel_id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{line}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
+        "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>{blip}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm{rotation_attr}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{geometry}{line}{effect}</pic:spPr></pic:pic></a:graphicData></a:graphic>"
     );
     let drawing = if wrap == "square" && align != "center" {
         let side = if align == "right" { "right" } else { "left" };
         format!(
-            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>{side}</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapSquare wrapText=\"bothSides\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/>{graphic}</wp:anchor>"
+            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>{side}</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapSquare wrapText=\"bothSides\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
+        )
+    } else if wrap == "behind" || wrap == "front" {
+        let behind = if wrap == "behind" { 1 } else { 0 };
+        let layer = if wrap == "behind" { id } else { 500_000 + id };
+        format!(
+            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{layer}\" behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>{align}</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
         )
     } else if wrap == "topAndBottom" {
         format!(
-            "<wp:anchor distT=\"114300\" distB=\"114300\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>center</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapTopAndBottom/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/>{graphic}</wp:anchor>"
+            "<wp:anchor distT=\"114300\" distB=\"114300\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>center</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapTopAndBottom/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
         )
     } else {
         format!(
-            "<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\"/>{graphic}</wp:inline>"
+            "<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:inline>"
         )
     };
     format!("<w:r><w:drawing>{drawing}</w:drawing></w:r>")
@@ -2446,6 +2623,176 @@ mod tests {
     }
 
     #[test]
+    fn exports_and_imports_image_shadow_color() {
+        let path = temp_path("shadow-color-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 160,
+                    "height": 120,
+                    "shadow": 2,
+                    "shadowColor": "#b03a2e"
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:srgbClr val=\"B03A2E\"><a:alpha val=\"36000\"/>"), "阴影颜色应写 B03A2E：{document_xml}");
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"shadowColor\":\"#B03A2E\""), "导入后应保留阴影颜色：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_image_border_style() {
+        let path = temp_path("border-style-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 200,
+                    "height": 120,
+                    "borderWidth": 3,
+                    "borderColor": "#1F4E79",
+                    "borderStyle": "dashed"
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:ln w=\"38100\"><a:solidFill><a:srgbClr val=\"1F4E79\"/></a:solidFill><a:prstDash val=\"dash\"/></a:ln>"), "虚线边框应写 prstDash：{document_xml}");
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"borderStyle\":\"dashed\""), "导入后应保留虚线：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_image_angle() {
+        let path = temp_path("angle-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 200,
+                    "height": 100,
+                    "angle": 15
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:xfrm rot=\"900000\">"), "15° 应写 rot=900000：{document_xml}");
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"angle\":15.0"), "导入后应保留 15°：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_image_radius() {
+        let path = temp_path("rounded-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 200,
+                    "height": 100,
+                    "radius": 12
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:prstGeom prst=\"roundRect\">"), "圆角应写 roundRect：{document_xml}");
+        assert!(document_xml.contains("<a:gd name=\"adj\" fmla=\"val 12000\"/>"), "12px 圆角应写 adj=12000：{document_xml}");
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"radius\":12.0"), "导入后应还原圆角：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_and_imports_image_alt_text() {
+        let path = temp_path("alt-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 120,
+                    "height": 90,
+                    "alt": "流程 & 示意 <A>",
+                    "title": "图 1"
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(
+            document_xml.contains("descr=\"流程 &amp; 示意 &lt;A&gt;\""),
+            "替代文字应按 XML 转义写入 docPr：{document_xml}"
+        );
+        assert!(document_xml.contains("title=\"图 1\""));
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"alt\":\"流程 & 示意 <A>\""), "导入后应保留替代文字：{imported_json}");
+        assert!(imported_json.contains("\"title\":\"图 1\""), "导入后应保留图片标题：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn exports_image_border() {
         let path = temp_path("bordered-image");
         let document = json!({
@@ -2475,6 +2822,120 @@ mod tests {
         let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
         let imported_json = imported.document.to_string();
         assert!(imported_json.contains("\"borderWidth\":3.0"), "导入后应保留 3pt 边框：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_image_border_color_and_shadow() {
+        let path = temp_path("colored-shadow-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 160,
+                    "height": 120,
+                    "borderWidth": 2,
+                    "borderColor": "#1f4e79",
+                    "shadow": 2
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:ln w=\"25400\">"), "2pt 边框应写 25400 EMU：{document_xml}");
+        assert!(document_xml.contains("<a:srgbClr val=\"1F4E79\"/>"), "边框颜色应写 1F4E79：{document_xml}");
+        assert!(document_xml.contains("<a:outerShdw blurRad=\"152400\""), "重阴影应写 outerShdw：{document_xml}");
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"borderColor\":\"#1F4E79\""), "导入后应保留边框颜色：{imported_json}");
+        assert!(imported_json.contains("\"shadow\":2.0"), "导入后应保留重阴影：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_image_opacity() {
+        let path = temp_path("opacity-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 120,
+                    "height": 90,
+                    "opacity": 45
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("<a:alphaModFix amt=\"45000\"/>"), "45% 不透明度应写 45000：{document_xml}");
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"opacity\":45.0"), "导入后应保留 45% 不透明度：{imported_json}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_floating_layer_wrap() {
+        let path = temp_path("layer-image");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "正文压住底图：" }
+                ] },
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 180,
+                    "height": 120,
+                    "wrap": "behind"
+                } },
+                { "type": "image", "attrs": {
+                    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                    "width": 180,
+                    "height": 120,
+                    "wrap": "front"
+                } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        let archive_file = File::open(&path).unwrap();
+        let mut archive = ZipArchive::new(archive_file).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+        assert!(document_xml.contains("behindDoc=\"1\""), "衬于文字下方应写 behindDoc=1：{document_xml}");
+        assert!(document_xml.contains("behindDoc=\"0\""), "浮于文字上方应写 behindDoc=0：{document_xml}");
+        assert!(document_xml.matches("<wp:wrapNone/>").count() >= 2);
+        assert!(!document_xml.contains("<wp:wrapSquare"));
+        drop(archive);
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        let imported_json = imported.document.to_string();
+        assert!(imported_json.contains("\"wrap\":\"behind\""), "导入后应保留衬于文字下方：{imported_json}");
+        assert!(imported_json.contains("\"wrap\":\"front\""), "导入后应保留浮于文字上方：{imported_json}");
         let _ = std::fs::remove_file(path);
     }
 
