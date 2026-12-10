@@ -11,6 +11,17 @@ type Phase = "splash" | "welcome" | "editor";
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 type LeaveIntent = null | { action: () => void };
+type Draft = {
+  doc: JSONContent;
+  page: PageSettings;
+  title: string;
+  path: string | null;
+  comments: CommentThread[];
+  at: number;
+  chars: number;
+};
+const DRAFT_KEY = "penna.draft.v1";
+const DRAFT_EVERY = 15000;
 
 type DocxNotice = { title: string; intro: string; items: Degradation[] };
 
@@ -37,6 +48,7 @@ export function App() {
   const [flash, setFlash] = useState<string | null>(null);
   const [docxNotice, setDocxNotice] = useState<DocxNotice | null>(null);
   const [leaveIntent, setLeaveIntent] = useState<LeaveIntent>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [dark, setDark] = useState(() => localStorage.getItem("penna:theme") === "dark");
   const [sysAuthor, setSysAuthor] = useState("本地用户");
   const editorRef = useRef<EditorHandle>(null);
@@ -50,6 +62,42 @@ export function App() {
     const timer = window.setTimeout(() => setPhase((current) => (current === "splash" ? "welcome" : current)), 820);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Draft;
+      if (parsed && parsed.doc && parsed.page) setDraft(parsed);
+    } catch {
+      // 草稿损坏时按没有草稿处理
+    }
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "editor") return;
+    const id = window.setInterval(() => {
+      const json = editorRef.current?.getJSON();
+      if (!json) return;
+      const text = editorRef.current?.getText() ?? "";
+      const current = documentRef.current;
+      const snapshot: Draft = {
+        doc: json,
+        page: current.page,
+        title: current.title,
+        path: current.path,
+        comments: commentsRef.current,
+        at: Date.now(),
+        chars: countText(text).chars,
+      };
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(snapshot));
+      } catch {
+        // 本地存储写满时放弃这次快照
+      }
+    }, DRAFT_EVERY);
+    return () => window.clearInterval(id);
+  }, [phase]);
 
   useEffect(() => {
     globalThis.document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -262,6 +310,8 @@ export function App() {
       setSaveState("saved");
       setSavedAt(Date.now());
       lastAutoSave.current = Date.now();
+      localStorage.removeItem(DRAFT_KEY);
+      setDraft(null);
       setRecents(rememberRecent({ path: result.path, title, words: stats.words, updated: Date.now() }));
       return true;
     } catch (reason) {
@@ -291,6 +341,36 @@ export function App() {
     documentRef.current = next;
     setDocument(next);
     handleChange();
+  };
+
+  const restoreDraft = () => {
+    const saved = draft;
+    if (!saved) return;
+    const next: DocumentPackage = {
+      document: saved.doc,
+      page: saved.page,
+      title: saved.title || "未命名文档",
+      path: saved.path,
+      comments: Array.isArray(saved.comments) ? saved.comments : [],
+    };
+    documentRef.current = next;
+    commentsRef.current = next.comments;
+    setComments(next.comments);
+    setDocument(next);
+    setDirty(true);
+    setSaveState("idle");
+    setSavedAt(null);
+    setFocusEnd(false);
+    setError(null);
+    setDocKey((value) => value + 1);
+    setPhase("editor");
+    localStorage.removeItem(DRAFT_KEY);
+    setDraft(null);
+  };
+
+  const discardDraft = () => {
+    localStorage.removeItem(DRAFT_KEY);
+    setDraft(null);
   };
 
   useEffect(() => {
@@ -520,6 +600,9 @@ export function App() {
           onRemoveRecent={removeRecent}
           busy={busy}
           error={error}
+          draft={draft ? { title: draft.title, chars: draft.chars, at: draft.at, path: draft.path } : null}
+          onRestoreDraft={restoreDraft}
+          onDiscardDraft={discardDraft}
         />
       ) : (
         <DocEditor

@@ -1133,3 +1133,88 @@ M0 自动化覆盖：启动页 → 欢迎页 → 新建 → 8 页排版 → 页�
 - 卡片从 `<button>` 改为可聚焦的 `div role="button"`，支持 Enter / 空格打开；移除按钮独立成兄弟节点，避免嵌套交互元素。
 - 验收：注入两条最近文档，悬停首条时「×」可见；移除后只剩「样张二」，`localStorage["penna:recent"]` 同步只剩一条，底部提示出现，横向溢出 0。
 - 发布件：`Penna_1.30.0.exe`（4,826,624 B，SHA-256 `18950D393767FEC73DA420F71550B38011DDEAF2F34816D7F9FE9440AF29CFA5`）、`Penna_1.30.0_x64-setup.exe`（2,051,752 B，`38D19D62F623B819F07459302A612F23AE6766CF656C335CA9F4137332A072E4`）。
+
+
+## 1.31.0 最近文档搜索与排序（2026-12-09）
+
+最近文档攒到七八份以后，找昨天那份就开始靠眼神。1.31 在欢迎页右侧标题行加了一个搜索框和一个排序开关。
+
+- 搜索框按标题或完整路径匹配，不分大小写，边打边过滤，不需要回车。
+- 右侧「按最近 / 按名称」一键切换：按最近沿用原来的时间倒序，按名称按中文拼音序重排，只在本次界面内生效，不改磁盘顺序。
+- 页脚计数跟着变：搜索时显示 `2 / 3 份`，没搜索时仍是「最近 8 份」。
+- 搜不到时给一句「没有匹配「xxx」的文档」和「清空搜索」，不会留一片空白让人以为文档被删。
+- 搜索框只在最近文档超过 1 份时出现，只有一份文档的时候不占地方。
+
+验收（本机 Windows，预置三份最近文档）：
+
+- 输入 `penna` → 卡片由 3 张减到 2 张（M15-1.0-导出、Penna 说明），页脚显示 `2 / 3 份`。
+- 输入 `zzz` → 只剩提示与「清空搜索」。
+- 清空后回到 3 张；点「按最近 / 按名称」标题顺序切换。
+- 截图 `Review-suite/penna-recent-search.png`。
+
+发布件：`Penna_1.31.0.exe`（4,827,136 B，SHA-256 `4797FC9FEBB78B2B55F2E1588C0C86DC4A626DE3F23E7E8EFA7D4DFC15710F3B`）；`Penna_1.31.0_x64-setup.exe`（2,052,038 B，SHA-256 `0761DA6E40840E083DD26E47324BD90A39E5752B0A7962024247BA6A5C28291B`）。
+
+*小方工作室 · Penna 1.31.0 · 最近文档搜索 ｜ 2026-12-09*
+
+## 1.32.0 本地草稿兜底
+
+编辑态每 15 秒把正文、页面设置、标题、路径和批注快照写进 `localStorage` 的 `penna.draft.v1`；正常保存成功后立刻清掉这份快照，不会越攒越多。
+
+- 崩溃或强退后重开，欢迎页顶部出现「未保存」横幅：文档名、字数、快照时间一目了然。
+- 「继续编辑」把快照装回编辑器，保留原路径与批注，状态标记为有未保存改动，按 Ctrl+S 就能落盘。
+- 「丢弃」直接删掉快照，回到干净状态。
+- 快照只存在本机，不联网、不上传。
+
+## 1.33.0 真脚注域（Word 原生 footnote）
+
+脚注不再在文末拼一段「脚注」列表，而是写进 OOXML 真正的 `word/footnotes.xml`：
+
+- 正文里的 `footnoteRef` 导出为 `<w:footnoteReference w:id="N"/>`，Word 自动按出现顺序编号，插入/删除脚注后编号自动重排。
+- `footnotes.xml` 带分隔线（`w:separator`）、续页分隔线（`w:continuationSeparator`），每条脚注带 `FootnoteReference` 字符样式与 `FootnoteText` 段落样式，字号 9pt。
+- 脚注列表节点不再重复渲染；只有「有注释文本但没有引用」时才退回文末注释，并给出降级提示。
+- 反向导入：读 `word/footnotes.xml`，把 `w:footnoteReference` 还原成文档里的脚注引用，脚注文本挂回 `footnoteList`，重开可继续编辑。
+
+验收（Rust 往返测试 `exports_real_footnotes_and_roundtrips`）：
+
+- 导出包内存在 `word/footnotes.xml`，`document.xml` 含 `<w:footnoteReference w:id="1"/>`，正文里没有静态「[1]」。
+- 重新导入后 `footnoteRef` 的 `id=1`、`number=1`，`footnoteList` 里保留「这是真正的脚注文本。」。
+- 31 个 Rust 单测全绿；现有标题/表格/批注/修订用例未回归。
+
+- Microsoft Word 16.0 实际打开 `Review-suite/penna-footnote-test.docx`：`Footnotes.Count = 1`，脚注文本与写入一致，Word 未提示修复。
+
+发布件：`Penna_1.33.0.exe`（4,843,008 B，SHA-256 `2AA4111D5403DD402CF4A9F4CBEEDE70394F1B4F28A24B0DE7FC43438EAEC3FB`）；`Penna_1.33.0_x64-setup.exe`（2,057,294 B，SHA-256 `921778E000A4DAFDEAAFF62F89EEAFCBEA3787B4C00AF05D631A0B212A5AF195`）。
+
+*小方工作室 · Penna 1.33.0 · 真脚注域 ｜ 2026-12-09*
+## 1.34.0 题注与交叉引用改成 Word 真域
+
+之前题注导出是静态「图 1 标题」，在 Word 里不会自动编号，交叉引用也只是死文本。1.34 把这两件事都写成了域：
+
+- 题注段落用 `Caption` 段落样式，编号部分写 `SEQ 图 \* ARABIC`（表题注写 `SEQ 表`），并给编号加书签 `_Ref_Cap_<id>_<number>`。
+- 交叉引用写 `REF <书签名> \h`，书签只包住编号，所以 Word 更新后显示「图 1」而不是整段题注文字。
+- 每个域都有 `begin / separate / end` 三段与缓存结果，Word 打开即使不更新也能看到编号；更新域后自动跟随增删题注。
+- 导出不再产生「题注是静态文本」「交叉引用不会更新」的降级提示。
+
+验收：
+
+- Rust 测试 `exports_real_caption_seq_and_ref_fields`：`document.xml` 含 `SEQ 图`、`REF _Ref_Cap_fig_a_1`、`w:bookmarkStart`、`w:fldCharType="separate"`，降级列表无题注/交叉引用。
+- Microsoft Word 16.0 实际打开 `Review-suite/penna-caption-fields-134.docx`：`Fields.Count = 4`，两条 `Type=12` 的 `SEQ 图 \* ARABIC`，两条 `Type=3` 的 `REF _Ref_Cap_... \h`；执行 `Fields.Update()` 后正文显示「图 1」「图 2」，题注显示「图 1　月度营收趋势」「图 2　渠道占比」，Word 未提示修复。
+- 32 个 Rust 单测全绿。
+
+发布件：`Penna_1.34.0.exe`（6,834,688 B，SHA-256 `270DEC0EF0FF4B138C2DE2B87AFCCCA03F79EC9ECF8DD060FBB2CB359DAD9219`）；`Penna_1.34.0_x64-setup.exe`（2,402,380 B，SHA-256 `AEEC890B949B31667A1FA735E2838194107638006205686DAFC3AFA96F278748`）。
+
+*小方工作室 · Penna 1.34.0 · 真题注域 ｜ 2026-12-10*
+
+## 1.35.0 自定义页脚文字
+
+页面设置里一直有 `footer` 字段，Rust 导出也会写 `<w:ftr>`，但界面上只暴露「页脚页码模式」，用户改不了页脚文字。1.35 把输入口补上：
+
+- 页眉页脚区新增「页脚」输入框，支持 `{page}` 当前页、`{pages}` 总页数两个占位符，例如「小方工作室 · 第 {page} 页」。
+- 留空时继续使用下方模板（第 X 页 / 共 Y 页、仅页码）；选「关闭」时页脚与页码一起隐藏。
+- 应用页面时把自定义文字写进 `page.footer`，画布页底、打印和 docx 导出共用同一份内容。
+- 「A4 默认」按钮同时清空页眉、页脚和首页/奇偶设置，避免残留。
+
+验收：打开草稿，在「布局 → 页眉页脚」把页脚写成「小方工作室 · 第 {page} 页」并应用，页底显示「小方工作室 · 第 1 页」；面板回显同一串文字（截图 `Review-suite/penna-footer-panel-135.png`、`Review-suite/penna-footer-text-135.png`）。
+
+发布件：`Penna_1.35.0.exe`（6,835,200 B，SHA-256 `BE3D852CE1EF3908A99DF2A2DC5200A320369B0888212B684F1DDAED369B209E`）；`Penna_1.35.0_x64-setup.exe`（2,402,718 B，SHA-256 `15800E8939C6F16DC3E48CAF2BFBCD98D9D379376EE10E30BADCFA48D6C329B8`）。
+
+*小方工作室 · Penna 1.35.0 · 自定义页脚 ｜ 2026-12-10*

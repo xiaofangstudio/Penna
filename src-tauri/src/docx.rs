@@ -60,6 +60,10 @@ struct Ctx {
     comment_threads: HashMap<String, String>,
     comment_numbers: HashMap<String, u32>,
     comment_order: Vec<(u32, String)>,
+    footnote_texts: HashMap<String, String>,
+    footnote_numbers: HashMap<String, u32>,
+    footnote_order: Vec<(u32, String)>,
+    next_bookmark: u32,
 }
 
 impl Ctx {
@@ -111,6 +115,7 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     let rels_xml = read_entry(&mut zip, "word/_rels/document.xml.rels").unwrap_or_default();
     let rels = parse_relationships(&rels_xml);
     let media = load_media(&mut zip, &rels);
+    let footnotes = import_footnotes(&mut zip);
 
     let parsed = Document::parse(&document_xml).map_err(|e| format!("document.xml 解析失败：{e}"))?;
     let body = parsed
@@ -119,16 +124,36 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
         .find(|node| node.has_tag_name((W_NS, "body")))
         .ok_or_else(|| "document.xml 缺少 body".to_string())?;
 
+    let settings_xml = read_entry(&mut zip, "word/settings.xml").unwrap_or_default();
+    let styles_xml = read_entry(&mut zip, "word/styles.xml").unwrap_or_default();
+    let theme_xml = read_entry(&mut zip, "word/theme/theme1.xml").unwrap_or_default();
+    let numbering_xml = read_entry(&mut zip, "word/numbering.xml").unwrap_or_default();
+    let styles = StyleSheet::parse(&styles_xml, &theme_xml, &numbering_xml);
     let mut blocks = Vec::new();
     let mut page_value = None;
     let mut warnings = scan_degradations(&document_xml);
     for child in body.children().filter(Node::is_element) {
         if child.has_tag_name((W_NS, "p")) {
-            if let Some(node) = parse_paragraph(child, &rels, &media, &mut warnings) {
-                blocks.push(node);
+            if let Some(mut node) = parse_paragraph(child, &styles, &rels, &media, &footnotes, &mut warnings) {
+                let extras = detach_wide_images(&mut node);
+                if !node.get("content").and_then(Value::as_array).map(|items| items.is_empty()).unwrap_or(false) {
+                    push_block(&mut blocks, node);
+                }
+                for extra in extras {
+                    blocks.push(extra);
+                }
+            }
+            // 文本框：Word 把框内文字放在 wp:anchor 的 w:txbxContent 里，按阅读顺序补成普通段落。
+            let boxes: Vec<Node> = child.descendants().filter(|node| node.has_tag_name((W_NS, "txbxContent"))).collect();
+            for txbx in boxes {
+                for inner in txbx.children().filter(|node| node.has_tag_name((W_NS, "p"))) {
+                    if let Some(value) = parse_paragraph(inner, &styles, &rels, &media, &footnotes, &mut warnings) {
+                        push_block(&mut blocks, value);
+                    }
+                }
             }
         } else if child.has_tag_name((W_NS, "tbl")) {
-            blocks.push(parse_table(child, &rels, &media, &mut warnings));
+            blocks.push(parse_table(child, &styles, &rels, &media, &footnotes, &mut warnings));
         } else if child.has_tag_name((W_NS, "sectPr")) {
             page_value = Some(parse_page(child, &rels, &mut zip));
         }
@@ -137,7 +162,6 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     if let Some(sect) = body.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, "sectPr"))) {
         page_value = Some(parse_page(sect, &rels, &mut zip));
     }
-    let settings_xml = read_entry(&mut zip, "word/settings.xml").unwrap_or_default();
     let even_odd = settings_xml.contains("<w:evenAndOddHeaders");
     match page_value.as_mut() {
         Some(page) => {
@@ -149,6 +173,7 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     }
 
     let mut document = json!({ "type": "doc", "content": blocks });
+    attach_imported_footnotes(&mut document, &footnotes);
     let comments = import_comments(&mut zip, &document_xml);
     if let Some(value) = &comments {
         attach_comment_marks(&mut document, value);
@@ -165,6 +190,127 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
         text,
         warnings,
     })
+}
+
+/// 宽图（老师文件里的表格截图、示意图）在 Word 里是浮动的，但阅读顺序上属于它所在段落之后；
+/// 拆成独立图片段落，避免和正文文字挤在同一段里导致顺序错乱。
+fn detach_wide_images(node: &mut Value) -> Vec<Value> {
+    let mut extras = Vec::new();
+    if let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) {
+        let mut kept = Vec::new();
+        for item in content.drain(..) {
+            let wide = item.get("type").and_then(Value::as_str) == Some("image")
+                && item
+                    .get("attrs")
+                    .and_then(|attrs| attrs.get("width"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    >= 420.0;
+            if wide {
+                extras.push(json!({ "type": "paragraph", "content": [item] }));
+            } else {
+                kept.push(item);
+            }
+        }
+        *content = kept;
+    }
+    extras
+}
+
+/// 相邻、同一 numId/ilvl 的列表段落合并到同一个列表节点里。
+fn push_block(blocks: &mut Vec<Value>, node: Value) {
+    let kind = node.get("type").and_then(Value::as_str).unwrap_or_default();
+    if kind == "bulletList" || kind == "orderedList" {
+        let key = node.get("attrs").and_then(|attrs| attrs.get("listKey")).and_then(Value::as_str).map(str::to_string);
+        if let Some(key) = key {
+            if let Some(last) = blocks.last_mut() {
+                let last_kind = last.get("type").and_then(Value::as_str).unwrap_or_default();
+                let last_key = last.get("attrs").and_then(|attrs| attrs.get("listKey")).and_then(Value::as_str);
+                if last_kind == kind && last_key == Some(key.as_str()) {
+                    if let (Some(items), Some(new_items)) = (
+                        last.get_mut("content").and_then(Value::as_array_mut),
+                        node.get("content").and_then(Value::as_array),
+                    ) {
+                        items.extend(new_items.iter().cloned());
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    blocks.push(node);
+}
+
+fn import_footnotes(zip: &mut ZipArchive<File>) -> HashMap<String, String> {    let mut notes = HashMap::new();
+    let Ok(xml) = read_entry(zip, "word/footnotes.xml") else { return notes };
+    let Ok(parsed) = Document::parse(&xml) else { return notes };
+    for node in parsed.descendants().filter(|node| node.has_tag_name((W_NS, "footnote"))) {
+        let id = node.attribute((W_NS, "id")).unwrap_or_default().trim().to_string();
+        if id.is_empty() || id.starts_with('-') || id == "0" {
+            continue;
+        }
+        let mut text = String::new();
+        for child in node.children().filter(Node::is_element) {
+            if child.has_tag_name((W_NS, "p")) {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                for part in child.descendants().filter(|item| item.has_tag_name((W_NS, "t")) || item.has_tag_name((W_NS, "tab")) || item.has_tag_name((W_NS, "br"))) {
+                    if part.has_tag_name((W_NS, "t")) {
+                        text.push_str(part.text().unwrap_or_default());
+                    } else if part.has_tag_name((W_NS, "tab")) {
+                        text.push('\t');
+                    } else {
+                        text.push('\n');
+                    }
+                }
+            }
+        }
+        let text = text.trim().to_string();
+        if !text.is_empty() {
+            notes.insert(id, text);
+        }
+    }
+    notes
+}
+
+fn attach_imported_footnotes(document: &mut Value, notes: &HashMap<String, String>) {
+    let Some(content) = document.get_mut("content").and_then(Value::as_array_mut) else { return };
+    let mut refs: Vec<(String, u64)> = Vec::new();
+    fn walk(nodes: &mut [Value], counter: &mut u64, refs: &mut Vec<(String, u64)>) {
+        for node in nodes {
+            let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+            if kind == "footnoteRef" {
+                let id = node.get("attrs").and_then(|attrs| attrs.get("id")).and_then(Value::as_str).unwrap_or("").to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                *counter += 1;
+                let number = *counter;
+                if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+                    attrs.insert("number".into(), json!(number));
+                }
+                refs.push((id, number));
+            }
+            if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+                walk(children, counter, refs);
+            }
+        }
+    }
+    let mut counter = 0u64;
+    walk(content, &mut counter, &mut refs);
+    if refs.is_empty() {
+        return;
+    }
+    let mut out_notes = Vec::new();
+    for (id, number) in refs {
+        if let Some(text) = notes.get(&id) {
+            out_notes.push(json!({ "id": format!("fn-{id}-{number}"), "text": text }));
+        }
+    }
+    if !out_notes.is_empty() {
+        content.push(json!({ "type": "footnoteList", "attrs": { "notes": out_notes } }));
+    }
 }
 
 fn import_comments(zip: &mut ZipArchive<File>, document_xml: &str) -> Option<Value> {
@@ -379,6 +525,599 @@ fn find_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a,
     node.children().filter(Node::is_element).find(|child| child.has_tag_name((W_NS, name)))
 }
 
+#[derive(Clone, Default, Debug)]
+struct RunProps {
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<bool>,
+    strike: Option<bool>,
+    color: Option<String>,
+    size: Option<f32>,
+    font: Option<String>,
+    highlight: Option<String>,
+    vert: Option<String>,
+    caps: Option<bool>,
+}
+
+impl RunProps {
+    fn overlay(&mut self, other: &RunProps) {
+        if other.bold.is_some() {
+            self.bold = other.bold;
+        }
+        if other.italic.is_some() {
+            self.italic = other.italic;
+        }
+        if other.underline.is_some() {
+            self.underline = other.underline;
+        }
+        if other.strike.is_some() {
+            self.strike = other.strike;
+        }
+        if other.color.is_some() {
+            self.color = other.color.clone();
+        }
+        if other.size.is_some() {
+            self.size = other.size;
+        }
+        if other.font.is_some() {
+            self.font = other.font.clone();
+        }
+        if other.highlight.is_some() {
+            self.highlight = other.highlight.clone();
+        }
+        if other.vert.is_some() {
+            self.vert = other.vert.clone();
+        }
+        if other.caps.is_some() {
+            self.caps = other.caps;
+        }
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+struct ParaProps {
+    align: Option<String>,
+    line: Option<i32>,
+    line_rule: Option<String>,
+    before: Option<i32>,
+    after: Option<i32>,
+    ind_left: Option<i32>,
+    ind_first: Option<i32>,
+    ind_first_chars: Option<i32>,
+    has_spacing: bool,
+    has_ind: bool,
+    num_id: Option<i32>,
+    ilvl: Option<u8>,
+    shading: Option<String>,
+    outline: Option<u8>,
+    page_break: bool,
+}
+
+impl ParaProps {
+    fn overlay(&mut self, other: &ParaProps) {
+        if other.align.is_some() {
+            self.align = other.align.clone();
+        }
+        if other.line.is_some() {
+            self.line = other.line;
+            self.line_rule = other.line_rule.clone();
+        }
+        if other.before.is_some() {
+            self.before = other.before;
+        }
+        if other.after.is_some() {
+            self.after = other.after;
+        }
+        if other.ind_left.is_some() {
+            self.ind_left = other.ind_left;
+        }
+        if other.ind_first.is_some() {
+            self.ind_first = other.ind_first;
+            self.ind_first_chars = None;
+        }
+        if other.ind_first_chars.is_some() {
+            self.ind_first_chars = other.ind_first_chars;
+            self.ind_first = None;
+        }
+        if other.shading.is_some() {
+            self.shading = other.shading.clone();
+        }
+        if other.outline.is_some() {
+            self.outline = other.outline;
+        }
+        if other.page_break {
+            self.page_break = true;
+        }
+        if other.has_spacing {
+            self.has_spacing = true;
+        }
+        if other.has_ind {
+            self.has_ind = true;
+        }
+        if other.num_id.is_some() {
+            self.num_id = other.num_id;
+        }
+        if other.ilvl.is_some() {
+            self.ilvl = other.ilvl;
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct StyleDef {
+    based_on: Option<String>,
+    run: RunProps,
+    para: ParaProps,
+}
+
+#[derive(Clone, Default)]
+struct ThemeFonts {
+    major_ea: String,
+    minor_ea: String,
+    major_latin: String,
+    minor_latin: String,
+}
+
+impl ThemeFonts {
+    fn parse(xml: &str) -> ThemeFonts {
+        let mut fonts = ThemeFonts::default();
+        let Ok(doc) = Document::parse(xml) else {
+            return fonts;
+        };
+        for scheme in doc.root_element().descendants().filter(|node| node.has_tag_name("fontScheme")) {
+            for group in scheme.children().filter(Node::is_element) {
+                let major = group.has_tag_name("majorFont");
+                if !major && !group.has_tag_name("minorFont") {
+                    continue;
+                }
+                for face in group.children().filter(Node::is_element) {
+                    let typeface = face.attribute("typeface").unwrap_or("").to_string();
+                    match face.tag_name().name() {
+                        "latin" => {
+                            if major {
+                                fonts.major_latin = typeface;
+                            } else {
+                                fonts.minor_latin = typeface;
+                            }
+                        }
+                        "ea" => {
+                            if major {
+                                fonts.major_ea = typeface;
+                            } else {
+                                fonts.minor_ea = typeface;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        fonts
+    }
+
+    fn ea(&self, major: bool) -> String {
+        let value = if major { &self.major_ea } else { &self.minor_ea };
+        if value.trim().is_empty() {
+            if major { "宋体".into() } else { "等线".into() }
+        } else {
+            value.clone()
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct StyleSheet {
+    default_run: RunProps,
+    default_para: ParaProps,
+    styles: HashMap<String, StyleDef>,
+    theme: ThemeFonts,
+    numbering: Numbering,
+}
+
+#[derive(Clone, Default)]
+struct NumLevel {
+    fmt: String,
+    text: String,
+    start: i64,
+}
+
+#[derive(Clone, Default)]
+struct Numbering {
+    /// numId -> abstractNumId
+    nums: HashMap<i32, String>,
+    /// abstractNumId -> ilvl -> level
+    levels: HashMap<String, HashMap<u8, NumLevel>>,
+}
+
+impl Numbering {
+    fn parse(xml: &str, override_xml: &str) -> Numbering {
+        let mut numbering = Numbering::default();
+        if let Ok(doc) = Document::parse(xml) {
+            let root = doc.root_element();
+            for abstract_num in root.children().filter(|node| node.has_tag_name((W_NS, "abstractNum"))) {
+                let Some(id) = abstract_num.attribute((W_NS, "abstractNumId")) else { continue };
+                let mut map = HashMap::new();
+                for lvl in abstract_num.children().filter(|node| node.has_tag_name((W_NS, "lvl"))) {
+                    let ilvl = lvl.attribute((W_NS, "ilvl")).and_then(|value| value.parse::<u8>().ok()).unwrap_or(0);
+                    let fmt = lvl
+                        .children()
+                        .find(|node| node.has_tag_name((W_NS, "numFmt")))
+                        .and_then(val)
+                        .unwrap_or("decimal")
+                        .to_string();
+                    let text = lvl
+                        .children()
+                        .find(|node| node.has_tag_name((W_NS, "lvlText")))
+                        .and_then(val)
+                        .unwrap_or_default()
+                        .to_string();
+                    let start = lvl
+                        .children()
+                        .find(|node| node.has_tag_name((W_NS, "start")))
+                        .and_then(val)
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .unwrap_or(1);
+                    map.insert(ilvl, NumLevel { fmt, text, start });
+                }
+                numbering.levels.insert(id.to_string(), map);
+            }
+            for num in root.children().filter(|node| node.has_tag_name((W_NS, "num"))) {
+                let Some(id) = num.attribute((W_NS, "numId")).and_then(|value| value.parse::<i32>().ok()) else { continue };
+                if let Some(abs) = num
+                    .children()
+                    .find(|node| node.has_tag_name((W_NS, "abstractNumId")))
+                    .and_then(val)
+                {
+                    numbering.nums.insert(id, abs.to_string());
+                }
+            }
+        }
+        // num 覆盖（w:lvlOverride）只影响起始编号，这里按需读取 startOverride。
+        if let Ok(doc) = Document::parse(override_xml) {
+            for num in doc.root_element().children().filter(|node| node.has_tag_name((W_NS, "num"))) {
+                let Some(id) = num.attribute((W_NS, "numId")).and_then(|value| value.parse::<i32>().ok()) else { continue };
+                let Some(abs) = numbering.nums.get(&id).cloned() else { continue };
+                for lvl_override in num.children().filter(|node| node.has_tag_name((W_NS, "lvlOverride"))) {
+                    let ilvl = lvl_override.attribute((W_NS, "ilvl")).and_then(|value| value.parse::<u8>().ok()).unwrap_or(0);
+                    if let Some(start) = lvl_override
+                        .children()
+                        .find(|node| node.has_tag_name((W_NS, "startOverride")))
+                        .and_then(val)
+                        .and_then(|value| value.parse::<i64>().ok())
+                    {
+                        if let Some(level) = numbering.levels.get_mut(&abs).and_then(|map| map.get_mut(&ilvl)) {
+                            level.start = start;
+                        }
+                    }
+                }
+            }
+        }
+        numbering
+    }
+
+    fn level(&self, num_id: i32, ilvl: u8) -> Option<&NumLevel> {
+        let abs = self.nums.get(&num_id)?;
+        let map = self.levels.get(abs)?;
+        map.get(&ilvl).or_else(|| map.values().next())
+    }
+}
+
+fn highlight_fill(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "yellow" => "#FFFF00",
+        "green" => "#00FF00",
+        "cyan" => "#00FFFF",
+        "magenta" => "#FF00FF",
+        "blue" => "#0000FF",
+        "red" => "#FF0000",
+        "darkBlue" => "#000080",
+        "darkCyan" => "#008080",
+        "darkGreen" => "#008000",
+        "darkMagenta" => "#800080",
+        "darkRed" => "#800000",
+        "darkYellow" => "#808000",
+        "lightGray" => "#C0C0C0",
+        "darkGray" => "#808080",
+        "black" => "#000000",
+        "white" => "#FFFFFF",
+        _ => return None,
+    })
+}
+
+fn font_from_rfonts(node: Node, theme: &ThemeFonts) -> Option<String> {
+    let attr = |name: &str| node.attribute((W_NS, name)).map(str::trim).filter(|value| !value.is_empty());
+    if let Some(value) = attr("eastAsia") {
+        return Some(value.to_string());
+    }
+    if let Some(value) = attr("eastAsiaTheme") {
+        return Some(theme.ea(value.to_ascii_lowercase().contains("major")));
+    }
+    if let Some(value) = attr("ascii") {
+        return Some(value.to_string());
+    }
+    if let Some(value) = attr("asciiTheme") {
+        let low = value.to_ascii_lowercase();
+        let font = if low.contains("major") { &theme.major_latin } else { &theme.minor_latin };
+        if !font.is_empty() {
+            return Some(font.clone());
+        }
+    }
+    if let Some(value) = attr("hAnsi") {
+        return Some(value.to_string());
+    }
+    None
+}
+
+fn parse_run_props(node: Node, theme: &ThemeFonts) -> RunProps {
+    let mut props = RunProps::default();
+    let mut size_cs: Option<f32> = None;
+    for child in node.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "b" => props.bold = Some(!flag_off(child)),
+            "i" => props.italic = Some(!flag_off(child)),
+            "strike" | "dstrike" => props.strike = Some(!flag_off(child)),
+            "u" => props.underline = Some(val(child).map(|value| value != "none").unwrap_or(true)),
+            "color" => {
+                if let Some(value) = val(child) {
+                    if !value.eq_ignore_ascii_case("auto") {
+                        props.color = Some(format!("#{}", value.to_uppercase()));
+                    }
+                }
+            }
+            "sz" => {
+                if let Some(value) = val(child).and_then(|value| value.trim().parse::<f32>().ok()) {
+                    props.size = Some(value);
+                }
+            }
+            "szCs" => {
+                size_cs = val(child).and_then(|value| value.trim().parse::<f32>().ok());
+            }
+            "highlight" => {
+                if let Some(value) = val(child).and_then(highlight_fill) {
+                    props.highlight = Some(value.to_string());
+                }
+            }
+            "vertAlign" => props.vert = val(child).map(|value| value.to_string()),
+            "caps" => props.caps = Some(!flag_off(child)),
+            "rFonts" => props.font = font_from_rfonts(child, theme),
+            _ => {}
+        }
+    }
+    if props.size.is_none() {
+        props.size = size_cs;
+    }
+    props
+}
+
+fn parse_para_props(node: Node) -> ParaProps {
+    let mut props = ParaProps::default();
+    for child in node.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "jc" => {
+                props.align = val(child).map(|value| {
+                    match value {
+                        "center" => "center",
+                        "right" | "end" => "right",
+                        "both" | "distribute" | "justify" => "justify",
+                        _ => "left",
+                    }
+                    .to_string()
+                });
+            }
+            "spacing" => {
+                props.has_spacing = true;
+                if let Some(value) = child.attribute((W_NS, "line")).and_then(|value| value.trim().parse::<i32>().ok()) {
+                    props.line = Some(value);
+                }
+                if let Some(value) = child.attribute((W_NS, "lineRule")) {
+                    props.line_rule = Some(value.to_string());
+                }
+                if let Some(value) = child.attribute((W_NS, "before")).and_then(|value| value.trim().parse::<i32>().ok()) {
+                    props.before = Some(value);
+                }
+                if let Some(value) = child.attribute((W_NS, "after")).and_then(|value| value.trim().parse::<i32>().ok()) {
+                    props.after = Some(value);
+                }
+            }
+            "ind" => {
+                props.has_ind = true;
+                if let Some(value) = child
+                    .attribute((W_NS, "left"))
+                    .or_else(|| child.attribute((W_NS, "start")))
+                    .and_then(|value| value.trim().parse::<i32>().ok())
+                {
+                    props.ind_left = Some(value);
+                }
+                if let Some(value) = child.attribute((W_NS, "firstLine")).and_then(|value| value.trim().parse::<i32>().ok()) {
+                    props.ind_first = Some(value);
+                }
+                if let Some(value) = child.attribute((W_NS, "hanging")).and_then(|value| value.trim().parse::<i32>().ok()) {
+                    props.ind_first = Some(-value);
+                }
+                if let Some(value) = child.attribute((W_NS, "firstLineChars")).and_then(|value| value.trim().parse::<i32>().ok()) {
+                    props.ind_first_chars = Some(value);
+                }
+            }
+            "shd" => {
+                if let Some(value) = child.attribute((W_NS, "fill")) {
+                    if !value.eq_ignore_ascii_case("auto") && !value.trim().is_empty() {
+                        props.shading = Some(format!("#{}", value.to_uppercase()));
+                    }
+                }
+            }
+            "outlineLvl" => props.outline = val(child).and_then(|value| value.parse::<u8>().ok()),
+            "numPr" => {
+                if let Some(num) = find_child(child, "numId").and_then(val).and_then(|value| value.parse::<i32>().ok()) {
+                    props.num_id = Some(num);
+                }
+                if let Some(level) = find_child(child, "ilvl").and_then(val).and_then(|value| value.parse::<u8>().ok()) {
+                    props.ilvl = Some(level);
+                }
+            }
+            "pageBreakBefore" => props.page_break = !flag_off(child),
+            _ => {}
+        }
+    }
+    props
+}
+
+impl StyleSheet {
+    fn parse(styles_xml: &str, theme_xml: &str, numbering_xml: &str) -> StyleSheet {
+        let theme = ThemeFonts::parse(theme_xml);
+        let mut sheet = StyleSheet { theme: theme.clone(), numbering: Numbering::parse(numbering_xml, numbering_xml), ..Default::default() };
+        let Ok(doc) = Document::parse(styles_xml) else {
+            return sheet;
+        };
+        let root = doc.root_element();
+        if let Some(defaults) = root.children().find(|node| node.has_tag_name((W_NS, "docDefaults"))) {
+            if let Some(rpr) = defaults
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "rPrDefault")))
+                .and_then(|node| node.children().find(|child| child.has_tag_name((W_NS, "rPr"))))
+            {
+                sheet.default_run = parse_run_props(rpr, &theme);
+            }
+            if let Some(ppr) = defaults
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "pPrDefault")))
+                .and_then(|node| node.children().find(|child| child.has_tag_name((W_NS, "pPr"))))
+            {
+                sheet.default_para = parse_para_props(ppr);
+            }
+        }
+        for style in root.children().filter(|node| node.has_tag_name((W_NS, "style"))) {
+            let Some(id) = style.attribute((W_NS, "styleId")) else {
+                continue;
+            };
+            let kind = style.attribute((W_NS, "type")).unwrap_or("paragraph");
+            if kind == "numbering" {
+                continue;
+            }
+            let based_on = style
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "basedOn")))
+                .and_then(val)
+                .map(|value| value.to_string());
+            let run = style
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "rPr")))
+                .map(|node| parse_run_props(node, &theme))
+                .unwrap_or_default();
+            let para = style
+                .children()
+                .find(|node| node.has_tag_name((W_NS, "pPr")))
+                .map(parse_para_props)
+                .unwrap_or_default();
+            sheet.styles.insert(id.to_string(), StyleDef { based_on, run, para });
+        }
+        sheet
+    }
+
+    fn chain(&self, id: &str) -> Vec<&StyleDef> {
+        let mut out = Vec::new();
+        let mut current = Some(id.to_string());
+        let mut guard = 0;
+        while let Some(key) = current {
+            guard += 1;
+            if guard > 32 {
+                break;
+            }
+            let Some(def) = self.styles.get(&key) else {
+                break;
+            };
+            out.push(def);
+            current = def.based_on.clone();
+        }
+        out.reverse();
+        out
+    }
+
+    fn resolve_paragraph(&self, paragraph: Node) -> (RunProps, ParaProps) {
+        let mut run = self.default_run.clone();
+        let mut para = self.default_para.clone();
+        let ppr = find_child(paragraph, "pPr");
+        if let Some(id) = ppr.and_then(|props| find_child(props, "pStyle")).and_then(val) {
+            for def in self.chain(id) {
+                run.overlay(&def.run);
+                para.overlay(&def.para);
+            }
+        }
+        if let Some(props) = ppr {
+            let direct = parse_para_props(props);
+            // Word 语义：段落直接格式里的 spacing / ind 会整体替换继承值，缺省属性按 0 处理。
+            if direct.has_spacing {
+                para.before = Some(direct.before.unwrap_or(0));
+                para.after = Some(direct.after.unwrap_or(0));
+                if direct.line.is_none() {
+                    para.line = None;
+                    para.line_rule = None;
+                }
+            }
+            if direct.has_ind {
+                para.ind_left = Some(direct.ind_left.unwrap_or(0));
+                para.ind_first = direct.ind_first;
+                para.ind_first_chars = direct.ind_first_chars;
+                if direct.ind_first.is_none() && direct.ind_first_chars.is_none() {
+                    para.ind_first = Some(0);
+                    para.ind_first_chars = None;
+                }
+            }
+            para.overlay(&direct);
+            if let Some(mark) = find_child(props, "rPr") {
+                run.overlay(&parse_run_props(mark, &self.theme));
+            }
+        }
+        (run, para)
+    }
+
+    fn resolve_run(&self, run: Node, base: &RunProps) -> RunProps {
+        let mut props = base.clone();
+        if let Some(rpr) = find_child(run, "rPr") {
+            if let Some(id) = find_child(rpr, "rStyle").and_then(val) {
+                for def in self.chain(id) {
+                    props.overlay(&def.run);
+                }
+            }
+            props.overlay(&parse_run_props(rpr, &self.theme));
+        }
+        props
+    }
+}
+
+fn marks_from_props(props: &RunProps) -> Vec<Value> {
+    let mut marks = Vec::new();
+    if props.bold == Some(true) {
+        marks.push(json!({ "type": "bold" }));
+    }
+    if props.italic == Some(true) {
+        marks.push(json!({ "type": "italic" }));
+    }
+    if props.underline == Some(true) {
+        marks.push(json!({ "type": "underline" }));
+    }
+    if props.strike == Some(true) {
+        marks.push(json!({ "type": "strike" }));
+    }
+    if let Some(vert) = props.vert.as_deref() {
+        match vert {
+            "superscript" => marks.push(json!({ "type": "superscript" })),
+            "subscript" => marks.push(json!({ "type": "subscript" })),
+            _ => {}
+        }
+    }
+    if let Some(fill) = props.highlight.clone() {
+        marks.push(json!({ "type": "highlight", "attrs": { "color": fill } }));
+    }
+    let size = props.size.map(|half| format!("{}pt", ((half / 2.0) * 100.0).round() / 100.0));
+    if props.color.is_some() || size.is_some() || props.font.is_some() {
+        marks.push(json!({
+            "type": "textStyle",
+            "attrs": { "color": props.color, "fontFamily": props.font, "fontSize": size }
+        }));
+    }
+    marks
+}
+
 fn paragraph_marks(run: Node) -> Vec<Value> {
     let mut marks = Vec::new();
     if let Some(props) = find_child(run, "rPr") {
@@ -454,8 +1193,16 @@ fn parse_format_revision(run: Node) -> Option<Value> {
     }))
 }
 
-fn parse_run(run: Node, rels: &HashMap<String, Relationship>, media: &HashMap<String, Vec<u8>>, warnings: &mut Vec<Degradation>) -> Vec<Value> {
-    let mut marks = paragraph_marks(run);
+fn parse_run(
+    run: Node,
+    base: &RunProps,
+    styles: &StyleSheet,
+    rels: &HashMap<String, Relationship>,
+    media: &HashMap<String, Vec<u8>>,
+    footnotes: &HashMap<String, String>,
+    warnings: &mut Vec<Degradation>,
+) -> Vec<Value> {
+    let mut marks = marks_from_props(&styles.resolve_run(run, base));
     if let Some(format_mark) = parse_format_revision(run) {
         marks.push(format_mark);
     }
@@ -472,6 +1219,14 @@ fn parse_run(run: Node, rels: &HashMap<String, Relationship>, media: &HashMap<St
                 buffer.clear();
             }
             nodes.push(json!({ "type": "hardBreak" }));
+        } else if child.has_tag_name((W_NS, "footnoteReference")) || child.has_tag_name((W_NS, "endnoteReference")) {
+            if !buffer.is_empty() {
+                nodes.push(text_value(&buffer, &marks));
+                buffer.clear();
+            }
+            let id = child.attribute((W_NS, "id")).unwrap_or_default().trim().to_string();
+            let text = footnotes.get(&id).cloned().unwrap_or_default();
+            nodes.push(json!({ "type": "footnoteRef", "attrs": { "id": id.clone(), "number": 0, "text": text } }));
         } else if child.has_tag_name((W_NS, "drawing")) {
             if !buffer.is_empty() {
                 nodes.push(text_value(&buffer, &marks));
@@ -516,8 +1271,11 @@ fn chrono_parse_ms(date: &str) -> i64 {
 
 fn parse_revision(
     container: Node,
+    base: &RunProps,
+    styles: &StyleSheet,
     rels: &HashMap<String, Relationship>,
     media: &HashMap<String, Vec<u8>>,
+    footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
     kind: &str,
 ) -> Vec<Value> {
@@ -535,12 +1293,12 @@ fn parse_revision(
                 }
             }
             if !buffer.is_empty() {
-                let mut marks = paragraph_marks(run);
+                let mut marks = marks_from_props(&styles.resolve_run(run, base));
                 marks.push(mark.clone());
                 nodes.push(text_value(&buffer, &marks));
             }
         } else {
-            for mut node in parse_run(run, rels, media, warnings) {
+            for mut node in parse_run(run, base, styles, rels, media, footnotes, warnings) {
                 if node.get("type").and_then(Value::as_str) == Some("text") {
                     let mut marks: Vec<Value> = node.get("marks").cloned().and_then(|v| v.as_array().cloned()).unwrap_or_default();
                     marks.push(mark.clone());
@@ -788,27 +1546,44 @@ fn parse_section_break(paragraph: Node) -> Option<Value> {
     Some(sb)
 }
 
+fn num_format_css(fmt: &str) -> &'static str {
+    match fmt {
+        "lowerLetter" => "lower-alpha",
+        "upperLetter" => "upper-alpha",
+        "lowerRoman" => "lower-roman",
+        "upperRoman" => "upper-roman",
+        "decimalEnclosedCircle" | "decimalEnclosedCircleChinese" => "decimal",
+        "chineseCounting" | "chineseCountingThousand" | "taiwaneseCounting" => "cjk-decimal",
+        "ideographDigital" => "cjk-ideographic",
+        _ => "decimal",
+    }
+}
+
 fn parse_paragraph(
     paragraph: Node,
+    styles: &StyleSheet,
     rels: &HashMap<String, Relationship>,
     media: &HashMap<String, Vec<u8>>,
+    footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
 ) -> Option<Value> {
+    let (base_run, para) = styles.resolve_paragraph(paragraph);
+    let content_base = base_run.clone();
     let mut content = Vec::new();
     for child in paragraph.children().filter(Node::is_element) {
         if child.has_tag_name((W_NS, "r")) {
-            content.extend(parse_run(child, rels, media, warnings));
+            content.extend(parse_run(child, &content_base, styles, rels, media, footnotes, warnings));
         } else if child.has_tag_name((W_NS, "hyperlink")) || child.has_tag_name((W_NS, "smartTag")) {
             if child.has_tag_name((W_NS, "hyperlink")) {
                 warnings.push(Degradation { kind: "超链接".into(), count: 1, detail: "超链接文字保留，链接地址未写入".into() });
             }
             for run in child.children().filter(|node| node.has_tag_name((W_NS, "r"))) {
-                content.extend(parse_run(run, rels, media, warnings));
+                content.extend(parse_run(run, &content_base, styles, rels, media, footnotes, warnings));
             }
         } else if child.has_tag_name((W_NS, "ins")) {
-            content.extend(parse_revision(child, rels, media, warnings, "revisionIns"));
+            content.extend(parse_revision(child, &content_base, styles, rels, media, footnotes, warnings, "revisionIns"));
         } else if child.has_tag_name((W_NS, "del")) {
-            content.extend(parse_revision(child, rels, media, warnings, "revisionDel"));
+            content.extend(parse_revision(child, &content_base, styles, rels, media, footnotes, warnings, "revisionDel"));
         } else if child.has_tag_name((W_NS, "drawing")) {
             if let Some(image) = parse_image(child, rels, media, warnings) {
                 content.push(image);
@@ -826,15 +1601,76 @@ fn parse_paragraph(
     if let Some(sect) = parse_section_break(paragraph) {
         attrs.insert("sectionBreak".into(), sect);
     }
-    if let Some(level) = heading_level(paragraph) {
+    let font_pt = base_run.size.map(|half| (half / 2.0) as f64).filter(|value| *value > 0.0).unwrap_or(10.5);
+    if let Some(line) = para.line.filter(|value| *value > 0) {
+        let rule = para.line_rule.as_deref().unwrap_or("auto");
+        let ratio = if rule == "auto" {
+            line as f64 / 240.0
+        } else {
+            (line as f64 / 20.0) / font_pt
+        };
+        let ratio = (ratio * 100.0).round() / 100.0;
+        if (0.5..=4.0).contains(&ratio) {
+            attrs.insert("lineHeight".into(), json!(ratio));
+            let px_height = (ratio * font_pt * 96.0 / 72.0 * 10.0).round() / 10.0;
+            if px_height > 0.0 {
+                attrs.insert("lineHeightPx".into(), json!(px_height));
+            }
+        }
+    }
+    let px = |twips: f64| ((twips * 96.0 / 1440.0) * 10.0).round() / 10.0;
+    let mut first_line = 0.0;
+    if let Some(first) = para.ind_first {
+        first_line = px(first as f64);
+    } else if let Some(chars) = para.ind_first_chars {
+        first_line = px(chars as f64 / 100.0 * font_pt * 20.0);
+    }
+    attrs.insert("firstLineIndent".into(), json!(first_line));
+    attrs.insert("leftIndent".into(), json!(px(para.ind_left.unwrap_or(0) as f64)));
+    attrs.insert("spaceBefore".into(), json!(px(para.before.unwrap_or(0) as f64)));
+    attrs.insert("spaceAfter".into(), json!(px(para.after.unwrap_or(0) as f64)));
+    if let Some(shade) = para.shading.clone() {
+        attrs.insert("paraShading".into(), json!(shade));
+    }
+    let heading = heading_level(paragraph).or_else(|| para.outline.map(|level| level.saturating_add(1)).filter(|level| *level <= 6));
+    if let Some(level) = heading {
         attrs.insert("level".into(), json!(level));
-        attrs.insert("textAlign".into(), json!(paragraph_align(paragraph)));
+        attrs.insert("textAlign".into(), json!(para.align));
         return Some(json!({ "type": "heading", "attrs": attrs, "content": content }));
     }
-    attrs.insert("textAlign".into(), json!(paragraph_align(paragraph)));
+    attrs.insert("textAlign".into(), json!(para.align));
     if let Some(ps) = pstyle {
         if ps != "Normal" {
             attrs.insert("styleId".into(), json!(ps));
+        }
+    }
+    if let Some(num_id) = para.num_id.filter(|value| *value > 0) {
+        let ilvl = para.ilvl.unwrap_or(0);
+        if let Some(level) = styles.numbering.level(num_id, ilvl) {
+            let bullet = level.fmt == "bullet";
+            let key = format!("{num_id}:{ilvl}");
+            attrs.insert("listLevel".into(), json!(ilvl));
+            attrs.insert("listKey".into(), json!(key.clone()));
+            let item = json!({
+                "type": "paragraph",
+                "attrs": attrs,
+                "content": content,
+            });
+            let mut list_attrs = Map::new();
+            list_attrs.insert("listKey".into(), json!(key));
+            if bullet {
+                let ch = level.text.chars().next().unwrap_or('•');
+                list_attrs.insert("bulletChar".into(), json!(ch.to_string()));
+            } else {
+                list_attrs.insert("start".into(), json!(level.start));
+                list_attrs.insert("numFormat".into(), json!(num_format_css(&level.fmt)));
+            }
+            let list_type = if bullet { "bulletList" } else { "orderedList" };
+            return Some(json!({
+                "type": list_type,
+                "attrs": list_attrs,
+                "content": [{ "type": "listItem", "content": [item] }],
+            }));
         }
     }
     Some(json!({ "type": "paragraph", "attrs": attrs, "content": content }))
@@ -842,21 +1678,57 @@ fn parse_paragraph(
 
 fn parse_table(
     table: Node,
+    styles: &StyleSheet,
     rels: &HashMap<String, Relationship>,
     media: &HashMap<String, Vec<u8>>,
+    footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
 ) -> Value {
-    let mut rows = Vec::new();
+    let grid: Vec<f64> = table
+        .children()
+        .find(|node| node.has_tag_name((W_NS, "tblGrid")))
+        .map(|node| {
+            node.children()
+                .filter(|child| child.has_tag_name((W_NS, "gridCol")))
+                .filter_map(|col| col.attribute((W_NS, "w")).and_then(|value| value.trim().parse::<f64>().ok()))
+                .map(|twips| ((twips * 96.0 / 1440.0) * 10.0).round() / 10.0)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut open: HashMap<usize, (usize, usize)> = HashMap::new();
     for row in table.children().filter(|node| node.has_tag_name((W_NS, "tr"))) {
         if row.descendants().any(|node| node.has_tag_name((W_NS, "tbl"))) {
             warnings.push(Degradation { kind: "嵌套表格".into(), count: 1, detail: "嵌套表格压平为单元格文字".into() });
         }
-        let mut cells = Vec::new();
+        let row_index = rows.len();
+        let mut cells_json: Vec<Value> = Vec::new();
+        let mut column = 0usize;
         for cell in row.children().filter(|node| node.has_tag_name((W_NS, "tc"))) {
+            let props = find_child(cell, "tcPr");
+            let colspan = props
+                .and_then(|node| find_child(node, "gridSpan"))
+                .and_then(val)
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(1)
+                .max(1);
+            let merge = props.and_then(|node| find_child(node, "vMerge"));
+            let merge_restart = merge.map(|node| val(node) == Some("restart")).unwrap_or(false);
+            if merge.is_some() && !merge_restart {
+                if let Some(&(target_row, target_cell)) = open.get(&column) {
+                    let span = rows[target_row]["content"][target_cell]["attrs"]["rowspan"].as_u64().unwrap_or(1);
+                    rows[target_row]["content"][target_cell]["attrs"]["rowspan"] = json!(span + 1);
+                    for offset in 0..colspan {
+                        open.insert(column + offset, (target_row, target_cell));
+                    }
+                    column += colspan;
+                    continue;
+                }
+            }
             let mut content = Vec::new();
             for child in cell.children().filter(Node::is_element) {
                 if child.has_tag_name((W_NS, "p")) {
-                    if let Some(node) = parse_paragraph(child, rels, media, warnings) {
+                    if let Some(node) = parse_paragraph(child, styles, rels, media, footnotes, warnings) {
                         content.push(node);
                     }
                 } else if child.has_tag_name((W_NS, "tbl")) {
@@ -867,17 +1739,46 @@ fn parse_table(
             if content.is_empty() {
                 content.push(json!({ "type": "paragraph" }));
             }
-            let colspan = find_child(cell, "tcPr").and_then(|props| find_child(props, "gridSpan")).and_then(val).and_then(|value| value.parse::<u32>().ok()).unwrap_or(1);
-            if find_child(cell, "tcPr").and_then(|props| find_child(props, "vMerge")).is_some() {
-                warnings.push(Degradation { kind: "合并单元格".into(), count: 1, detail: "纵向合并按普通单元格导入".into() });
+            let explicit_width = props
+                .and_then(|node| find_child(node, "tcW"))
+                .filter(|node| node.attribute((W_NS, "type")).unwrap_or("dxa") == "dxa")
+                .and_then(|node| node.attribute((W_NS, "w")))
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .map(|twips| ((twips * 96.0 / 1440.0) * 10.0).round() / 10.0);
+            let width = explicit_width.or_else(|| {
+                let total: f64 = (0..colspan).filter_map(|offset| grid.get(column + offset).copied()).sum();
+                if total > 0.0 { Some(total) } else { None }
+            });
+            let shading = props
+                .and_then(|node| find_child(node, "shd"))
+                .and_then(|node| node.attribute((W_NS, "fill")))
+                .filter(|value| !value.eq_ignore_ascii_case("auto") && !value.trim().is_empty())
+                .map(|value| format!("#{}", value.to_uppercase()));
+            let valign = props
+                .and_then(|node| find_child(node, "vAlign"))
+                .and_then(val)
+                .map(|value| match value {
+                    "center" => "middle".to_string(),
+                    "bottom" => "bottom".to_string(),
+                    _ => "top".to_string(),
+                });
+            let mut attrs = Map::new();
+            attrs.insert("colspan".into(), json!(colspan));
+            attrs.insert("rowspan".into(), json!(1));
+            attrs.insert("colwidth".into(), width.map(|value| json!([value])).unwrap_or(Value::Null));
+            if let Some(shade) = shading {
+                attrs.insert("cellShading".into(), json!(shade));
             }
-            cells.push(json!({
-                "type": "tableCell",
-                "attrs": { "colspan": colspan, "rowspan": 1, "colwidth": null },
-                "content": content
-            }));
+            if let Some(valign) = valign {
+                attrs.insert("cellVAlign".into(), json!(valign));
+            }
+            cells_json.push(json!({ "type": "tableCell", "attrs": attrs, "content": content }));
+            for offset in 0..colspan {
+                open.insert(column + offset, (row_index, cells_json.len() - 1));
+            }
+            column += colspan;
         }
-        rows.push(json!({ "type": "tableRow", "content": cells }));
+        rows.push(json!({ "type": "tableRow", "content": cells_json }));
     }
     json!({ "type": "table", "content": rows })
 }
@@ -906,10 +1807,14 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
             height = (value / 1440.0 * 25.4).round();
         }
     }
+    let landscape = find_child(sect, "pgSz").and_then(|node| node.attribute((W_NS, "orient"))).map(|value| value == "landscape").unwrap_or(false);
+    if landscape && width < height {
+        std::mem::swap(&mut width, &mut height);
+    }
     if let Some(margin) = find_child(sect, "pgMar") {
         for (key, value) in [("top", &mut top), ("right", &mut right), ("bottom", &mut bottom), ("left", &mut left)] {
             if let Some(raw) = margin.attribute((W_NS, key)).and_then(|item| item.parse::<f64>().ok()) {
-                *value = (raw / 1440.0 * 25.4).round();
+                *value = (raw / 1440.0 * 25.4 * 10.0).round() / 10.0;
             }
         }
     }
@@ -944,21 +1849,103 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
         _ => footer.unwrap_or_default(),
     };
     let header_first = find_child(sect, "titlePg").is_some();
+    let header_xml = read_part_xml(sect, "headerReference", Some("default"), rels, zip).unwrap_or_default();
+    let (header_font, header_size, header_bold, header_align) = header_run_style(&header_xml, zip);
     json!({
         "paper": paper,
         "widthMm": width,
         "heightMm": height,
-        "marginTop": top,
-        "marginRight": right,
-        "marginBottom": bottom,
-        "marginLeft": left,
+        "marginTopMm": top,
+        "marginRightMm": right,
+        "marginBottomMm": bottom,
+        "marginLeftMm": left,
         "header": header,
+        "headerFont": header_font,
+        "headerSize": header_size,
+        "headerBold": header_bold,
+        "headerAlign": header_align,
         "footer": footer_template,
         "footerMode": footer_mode,
+        "showPageNumber": footer_xml.contains("PAGE"),
         "headerFirst": header_first,
         "firstHeader": first_header,
         "evenHeader": even_header
     })
+}
+
+/// 提取页眉首个带格式 run 的字体、加粗，并从 styles.xml 解析页眉段落样式（字号、对齐）。
+/// 真实文件的页眉常把字号放在「页眉」样式里（如 9pt 居中），直接按正文默认字号导出会折行。
+fn header_run_style(xml: &str, zip: &mut ZipArchive<File>) -> (Option<String>, Option<f64>, bool, Option<String>) {
+    let mut font = None;
+    let mut bold = false;
+    if let Some(rpr) = xml.find("<w:rPr>") {
+        if let Some(end) = xml[rpr..].find("</w:rPr>") {
+            let chunk = &xml[rpr..rpr + end];
+            if let Some(idx) = chunk.find("w:eastAsia=\"") {
+                let rest = &chunk[idx + 12..];
+                if let Some(close) = rest.find('"') {
+                    font = Some(rest[..close].to_string());
+                }
+            }
+            bold = chunk.contains("<w:b/>") || chunk.contains("<w:b ");
+        }
+    }
+    let style_id = xml
+        .find("w:pStyle")
+        .and_then(|idx| {
+            let rest = &xml[idx..];
+            rest.find("w:val=\"").and_then(|start| {
+                let value = &rest[start + 7..];
+                value.find('"').map(|close| value[..close].to_string())
+            })
+        });
+    let mut size = None;
+    let mut align = None;
+    let mut styles_xml = String::new();
+    if let Ok(mut file) = zip.by_name("word/styles.xml") {
+        let _ = file.read_to_string(&mut styles_xml);
+    }
+    let mut current = style_id;
+    for _ in 0..6 {
+        let Some(id) = current.clone() else { break };
+        let needle = format!("w:styleId=\"{id}\"");
+        let Some(pos) = styles_xml.find(&needle) else { break };
+        let start = styles_xml[..pos].rfind("<w:style ").unwrap_or(pos);
+        let end = styles_xml[start..]
+            .find("</w:style>")
+            .map(|offset| start + offset)
+            .unwrap_or(styles_xml.len());
+        let block = &styles_xml[start..end];
+        if size.is_none() {
+            if let Some(idx) = block.find("<w:sz w:val=\"") {
+                let rest = &block[idx + 13..];
+                if let Some(close) = rest.find('"') {
+                    size = rest[..close].parse::<f64>().ok().map(|half| half / 2.0);
+                }
+            }
+        }
+        if align.is_none() {
+            if let Some(idx) = block.find("<w:jc w:val=\"") {
+                let rest = &block[idx + 13..];
+                if let Some(close) = rest.find('"') {
+                    let value = &rest[..close];
+                    if matches!(value, "left" | "center" | "right") {
+                        align = Some(value.to_string());
+                    }
+                }
+            }
+        }
+        if size.is_some() && align.is_some() {
+            break;
+        }
+        current = block
+            .find("w:basedOn w:val=\"")
+            .and_then(|idx| {
+                let rest = &block[idx + 16..];
+                rest.find('"').map(|close| rest[..close].to_string())
+            });
+    }
+    (font, size, bold, align)
 }
 
 fn read_part_text(sect: Node, tag: &str, expected_type: Option<&str>, rels: &HashMap<String, Relationship>, zip: &mut ZipArchive<File>) -> Option<String> {
@@ -1205,6 +2192,9 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
         }
     }
     let content = document.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    let mut footnote_texts = HashMap::new();
+    collect_footnote_texts(content, &mut footnote_texts);
+    ctx.footnote_texts = footnote_texts;
     let has_toc = document_has_toc(content);
     render_blocks(content, &mut ctx);
     let body = format!("<w:body>{}{}</w:body>", ctx.body, section_xml(page, true));
@@ -1256,12 +2246,16 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     if has_comments {
         extra.push_str("<Relationship Id=\"rIdComments\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>");
     }
+    let has_footnotes = !ctx.footnote_order.is_empty();
+    if has_footnotes {
+        extra.push_str("<Relationship Id=\"rIdFootnotes\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>");
+    }
     let rels_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{REL_NS}\"><Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>{}{}</Relationships>",
         extra,
         ctx.rels.join("")
     );
-    let header_xml = has_default_header.then(|| header_part(&header, align_value(page.get("pageNumberAlign").and_then(Value::as_str)), page));
+    let header_xml = has_default_header.then(|| header_part(&header, align_value(page.get("headerAlign").and_then(Value::as_str).or_else(|| page.get("pageNumberAlign").and_then(Value::as_str))), page));
     let first_header_xml = has_first_header.then(|| header_part(&first_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str)), page));
     let even_header_xml = has_even_header.then(|| header_part(&even_header, align_value(page.get("pageNumberAlign").and_then(Value::as_str)), page));
     let footer_xml = has_footer.then(|| format!(
@@ -1278,7 +2272,7 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     let mut zip = ZipWriter::new(File::create(&target).map_err(|e| format!("创建 docx 失败：{e}"))?);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut parts: Vec<(String, Vec<u8>)> = vec![
-        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &first_header_xml.is_some(), &even_header_xml.is_some(), &footer_xml.is_some(), &settings_xml.is_some(), &has_comments, &ctx.media).into_bytes()),
+        ("[Content_Types].xml".into(), content_types(&header_xml.is_some(), &first_header_xml.is_some(), &even_header_xml.is_some(), &footer_xml.is_some(), &settings_xml.is_some(), &has_comments, &has_footnotes, &ctx.media).into_bytes()),
         ("_rels/.rels".into(), root_rels().into_bytes()),
         ("word/document.xml".into(), document_xml.into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels_xml.into_bytes()),
@@ -1306,6 +2300,9 @@ fn export_docx_inner(path: &str, document: &Value, page: &Value, native: Option<
     }
     if has_comments {
         parts.push(("word/comments.xml".into(), comments_xml(&ctx.comment_order).into_bytes()));
+    }
+    if has_footnotes {
+        parts.push(("word/footnotes.xml".into(), footnotes_xml(&ctx.footnote_order).into_bytes()));
     }
     if let Some(xml) = footer_xml {
         parts.push(("word/footer1.xml".into(), xml.into_bytes()));
@@ -1350,8 +2347,22 @@ fn header_part(text: &str, align: &str, page: &Value) -> String {
         ));
     }
     if !text.is_empty() {
+        let font = page.get("headerFont").and_then(Value::as_str).unwrap_or("").trim();
+        let size = page.get("headerSize").and_then(Value::as_f64).unwrap_or(0.0);
+        let bold = page.get("headerBold").and_then(Value::as_bool).unwrap_or(false);
+        let mut rpr = String::new();
+        if !font.is_empty() {
+            rpr.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:eastAsia=\"{f}\" w:hAnsi=\"{f}\" w:hint=\"eastAsia\"/>", f = esc(font)));
+        }
+        if bold {
+            rpr.push_str("<w:b/><w:bCs/>");
+        }
+        if size > 0.0 {
+            rpr.push_str(&format!("<w:sz w:val=\"{}\"/><w:szCs w:val=\"{}\"/>", (size * 2.0).round() as i64, (size * 2.0).round() as i64));
+        }
+        let rpr = if rpr.is_empty() { String::new() } else { format!("<w:rPr>{rpr}</w:rPr>") };
         body.push_str(&format!(
-            "<w:p><w:pPr><w:jc w:val=\"{align}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>",
+            "<w:p><w:pPr><w:jc w:val=\"{align}\"/></w:pPr><w:r>{rpr}<w:t>{text}</w:t></w:r></w:p>",
             align = align,
             text = esc(text)
         ));
@@ -1369,20 +2380,46 @@ fn align_value(value: Option<&str>) -> &'static str {
     }
 }
 
-fn footer_runs_mode(mode: &str, _template: &str) -> String {
-    match mode {
-        "page" => field_runs(" PAGE ", "1"),
-        "none" => String::new(),
-        _ => {
-            let mut runs = String::new();
-            runs.push_str(&run_text("第 "));
-            runs.push_str(&field_runs(" PAGE ", "1"));
-            runs.push_str(&run_text(" 页 / 共 "));
-            runs.push_str(&field_runs(" NUMPAGES ", "1"));
-            runs.push_str(&run_text(" 页"));
-            runs
-        }
+fn footer_runs_mode(mode: &str, template: &str) -> String {
+    if mode == "none" {
+        return String::new();
     }
+    let fallback;
+    let text = if template.trim().is_empty() {
+        fallback = if mode == "page" { "{page}".to_string() } else { "第 {page} 页 / 共 {pages} 页".to_string() };
+        fallback.as_str()
+    } else {
+        template
+    };
+    // 纯文字页脚（名言、说明）原样写出，只有含 {page}/{pages} 的模板才落成域代码
+    if !text.contains("{page}") && !text.contains("{pages}") {
+        return run_text(text);
+    }
+    let mut runs = String::new();
+    let mut rest = text;
+    loop {
+        let page_at = rest.find("{page}");
+        let pages_at = rest.find("{pages}");
+        let (pos, token, len) = match (page_at, pages_at) {
+            (Some(a), Some(b)) if a < b => (a, "page", 6),
+            (Some(_), Some(b)) => (b, "pages", 7),
+            (Some(a), None) => (a, "page", 6),
+            (None, Some(b)) => (b, "pages", 7),
+            (None, None) => {
+                if !rest.is_empty() {
+                    runs.push_str(&run_text(rest));
+                }
+                break;
+            }
+        };
+        if pos > 0 {
+            runs.push_str(&run_text(&rest[..pos]));
+        }
+        let code = if token == "page" { " PAGE " } else { " NUMPAGES " };
+        runs.push_str(&field_runs(code, "1"));
+        rest = &rest[pos + len..];
+    }
+    runs
 }
 
 fn field_runs(code: &str, cached: &str) -> String {
@@ -1506,33 +2543,40 @@ fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) 
         }
         "horizontalRule" => "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"999999\"/></w:pBdr></w:pPr></w:p>".into(),
         "captionLine" => {
-            ctx.warn("题注", "题注导出为静态“图 N / 表 N”文本，重开 docx 后不再自动编号");
             let attrs = node.get("attrs").unwrap_or(&Value::Null);
             let kind = attrs.get("kind").and_then(Value::as_str).unwrap_or("图");
             let number = attrs.get("number").and_then(Value::as_u64).unwrap_or(1);
+            let id = attrs.get("id").and_then(Value::as_str).unwrap_or("");
             let text = crate::extract_text(node);
+            let bookmark = caption_bookmark(id, number, kind);
+            ctx.next_bookmark += 1;
+            let bookmark_id = 9000 + ctx.next_bookmark;
             format!(
-                "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"120\" w:after=\"160\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">{} {}　</w:t></w:r><w:r><w:rPr><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-                esc(kind), number, esc(&text)
+                "<w:p><w:pPr><w:pStyle w:val=\"Caption\"/><w:jc w:val=\"center\"/><w:spacing w:before=\"120\" w:after=\"160\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">{} </w:t></w:r><w:bookmarkStart w:id=\"{}\" w:name=\"{}\"/><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:instrText xml:space=\"preserve\"> SEQ {} \\* ARABIC </w:instrText></w:r><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:t>{}</w:t></w:r><w:r><w:rPr><w:b/><w:sz w:val=\"21\"/></w:rPr><w:fldChar w:fldCharType=\"end\"/></w:r><w:bookmarkEnd w:id=\"{}\"/><w:r><w:rPr><w:sz w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">　{}</w:t></w:r></w:p>",
+                esc(kind), bookmark_id, esc(&bookmark), esc(kind), number, bookmark_id, esc(&text)
             )
         }
         "footnoteList" => {
-            ctx.warn("脚注", "脚注导出为文末注释，未写入 Word 脚注域");
-            let notes = node
-                .get("attrs")
-                .and_then(|attrs| attrs.get("notes"))
-                .and_then(Value::as_array)
-                .map(|items| items.as_slice())
-                .unwrap_or(&[]);
-            let mut out = String::from("<w:p><w:pPr><w:spacing w:before=\"240\" w:after=\"80\"/><w:pBdr><w:top w:val=\"single\" w:sz=\"4\" w:space=\"4\" w:color=\"BBBBBB\"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"19\"/></w:rPr><w:t>脚注</w:t></w:r></w:p>");
-            for (index, note) in notes.iter().enumerate() {
-                let text = note.get("text").and_then(Value::as_str).unwrap_or("");
-                out.push_str(&format!(
-                    "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/><w:sz w:val=\"17\"/></w:rPr><w:t xml:space=\"preserve\">[{}] </w:t></w:r><w:r><w:rPr><w:sz w:val=\"17\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-                    index + 1, esc(text)
-                ));
+            if !ctx.footnote_order.is_empty() {
+                String::new()
+            } else {
+                ctx.warn("脚注", "脚注列表没有对应引用，按文末注释导出");
+                let notes = node
+                    .get("attrs")
+                    .and_then(|attrs| attrs.get("notes"))
+                    .and_then(Value::as_array)
+                    .map(|items| items.as_slice())
+                    .unwrap_or(&[]);
+                let mut out = String::from("<w:p><w:pPr><w:spacing w:before=\"240\" w:after=\"80\"/><w:pBdr><w:top w:val=\"single\" w:sz=\"4\" w:space=\"4\" w:color=\"BBBBBB\"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"19\"/></w:rPr><w:t>脚注</w:t></w:r></w:p>");
+                for (index, note) in notes.iter().enumerate() {
+                    let text = note.get("text").and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!(
+                        "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/><w:sz w:val=\"17\"/></w:rPr><w:t xml:space=\"preserve\">[{}] </w:t></w:r><w:r><w:rPr><w:sz w:val=\"17\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                        index + 1, esc(text)
+                    ));
+                }
+                out
             }
-            out
         }
         "toc" => {
             ctx.warn("目录", "目录导出为 Word 目录域（TOC），打开文档时按提示更新域即可生成页码");
@@ -1546,6 +2590,25 @@ fn render_block(node: &Value, ctx: &mut Ctx, prefix: Option<&str>, indent: i32) 
         }
     };
     out
+}
+
+fn collect_footnote_texts(nodes: &[Value], out: &mut HashMap<String, String>) {
+    for node in nodes {
+        if node.get("type").and_then(Value::as_str) == Some("footnoteList") {
+            if let Some(notes) = node.get("attrs").and_then(|attrs| attrs.get("notes")).and_then(Value::as_array) {
+                for note in notes {
+                    let id = note.get("id").and_then(Value::as_str).unwrap_or("");
+                    let text = note.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                    if !id.is_empty() && !text.is_empty() {
+                        out.insert(id.to_string(), text.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(children) = node.get("content").and_then(Value::as_array) {
+            collect_footnote_texts(children, out);
+        }
+    }
 }
 
 fn document_has_toc(nodes: &[Value]) -> bool {
@@ -1582,16 +2645,48 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
         props.push_str(&format!("<w:jc w:val=\"{}\"/>", match align { "center" => "center", "right" => "right", "justify" => "both", _ => "left" }));
     }
     let extra_indent = attrs.get("paraIndent").and_then(Value::as_i64).unwrap_or(0);
-    if indent > 0 && extra_indent == 0 {
-        props.push_str(&format!("<w:ind w:left=\"{indent}\"/>"));
+    let left_px = attrs.get("leftIndent").and_then(Value::as_f64).unwrap_or(0.0);
+    let first_px = attrs.get("firstLineIndent").and_then(Value::as_f64).unwrap_or(0.0);
+    let mut ind_parts = Vec::new();
+    if left_px > 0.0 {
+        ind_parts.push(format!("w:left=\"{}\"", (left_px * 15.0).round() as i64));
+    } else if indent > 0 && extra_indent == 0 {
+        ind_parts.push(format!("w:left=\"{indent}\""));
     }
-    if let Some(level) = attrs.get("lineHeight").and_then(Value::as_f64) {
-        if level > 0.0 {
-            props.push_str(&format!(
-                "<w:spacing w:line=\"{}\" w:lineRule=\"auto\"/>",
-                (level * 240.0).round() as i64
-            ));
+    if indent > 0 && extra_indent > 0 {
+        ind_parts.push(format!("w:left=\"{}\"", indent + extra_indent as i32 * 420));
+    } else if extra_indent > 0 {
+        ind_parts.push(format!("w:left=\"{}\"", extra_indent as i32 * 420));
+    }
+    if first_px.abs() > 0.01 {
+        let twips = (first_px.abs() * 15.0).round() as i64;
+        if first_px >= 0.0 {
+            ind_parts.push(format!("w:firstLine=\"{twips}\""));
+        } else {
+            ind_parts.push(format!("w:hanging=\"{twips}\""));
         }
+    }
+    if !ind_parts.is_empty() {
+        props.push_str(&format!("<w:ind {}/>", ind_parts.join(" ")));
+    }
+    let before_px = attrs.get("spaceBefore").and_then(Value::as_f64);
+    let after_px = attrs.get("spaceAfter").and_then(Value::as_f64);
+    let line_px = attrs.get("lineHeightPx").and_then(Value::as_f64).filter(|value| *value > 0.0);
+    let mut spacing = Vec::new();
+    if before_px.is_some() || after_px.is_some() {
+        spacing.push(format!("w:before=\"{}\"", (before_px.unwrap_or(0.0) * 15.0).round() as i64));
+        spacing.push(format!("w:after=\"{}\"", (after_px.unwrap_or(0.0) * 15.0).round() as i64));
+    }
+    if let Some(px) = line_px {
+        // 导入时按 Word 的“固定行距”折算成 px，回写时还原成 exact + twips，保证 Word 重新排版一致。
+        spacing.push(format!("w:line=\"{}\" w:lineRule=\"exact\"", (px * 15.0).round() as i64));
+    } else if let Some(level) = attrs.get("lineHeight").and_then(Value::as_f64) {
+        if level > 0.0 {
+            spacing.push(format!("w:line=\"{}\" w:lineRule=\"auto\"", (level * 240.0).round() as i64));
+        }
+    }
+    if !spacing.is_empty() {
+        props.push_str(&format!("<w:spacing {}/>", spacing.join(" ")));
     }
     if let Some(shade) = attrs.get("paraShading").and_then(Value::as_str) {
         let fill = shade.trim_start_matches('#').trim();
@@ -1620,13 +2715,6 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
             "<w:pBdr><w:top w:val=\"{val}\" w:sz=\"{size}\" w:space=\"2\" w:color=\"{color}\"/><w:left w:val=\"{val}\" w:sz=\"{size}\" w:space=\"4\" w:color=\"{color}\"/><w:bottom w:val=\"{val}\" w:sz=\"{size}\" w:space=\"2\" w:color=\"{color}\"/><w:right w:val=\"{val}\" w:sz=\"{size}\" w:space=\"4\" w:color=\"{color}\"/></w:pBdr>"
         ));
     }
-    let extra_indent = attrs.get("paraIndent").and_then(Value::as_i64).unwrap_or(0);
-    if extra_indent > 0 {
-        props.push_str(&format!(
-            "<w:ind w:left=\"{}\"/>",
-            indent.max(0) + extra_indent as i32 * 420
-        ));
-    }
     let para_mark_rev = paragraph_mark_revision(attrs);
     if let Some(mark_xml) = para_mark_rev {
         props.push_str(&format!("<w:rPr>{mark_xml}</w:rPr>"));
@@ -1637,6 +2725,15 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
     let ppr = if props.is_empty() { String::new() } else { format!("<w:pPr>{props}</w:pPr>") };
     let prefix_run = prefix.map(run_text).unwrap_or_default();
     let content = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    // 整段只有一张图时按行内图导出：保证 Word 里的阅读顺序与编辑器中一致，图片不会压到上一段。
+    if prefix_run.is_empty() && content.len() == 1 && content[0].get("type").and_then(Value::as_str) == Some("image") {
+        let mut image = content[0].clone();
+        if let Some(attrs) = image.get_mut("attrs").and_then(Value::as_object_mut) {
+            attrs.insert("wrap".into(), Value::String("inline".into()));
+        }
+        let drawing = render_image(&image, ctx);
+        return format!("<w:p>{ppr}{drawing}</w:p>");
+    }
     let runs = render_inline(content, ctx);
     format!("<w:p>{ppr}{prefix_run}{runs}</w:p>")
 }
@@ -1724,18 +2821,27 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
         } else if kind == "image" {
             runs.push_str(&render_image(node, ctx));
         } else if kind == "footnoteRef" {
-            let number = node.get("attrs").and_then(|attrs| attrs.get("number")).and_then(Value::as_u64).unwrap_or(1);
-            runs.push_str(&format!(
-                "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>[{number}]</w:t></w:r>"
-            ));
+            let id = node.get("attrs").and_then(|attrs| attrs.get("id")).and_then(Value::as_str).unwrap_or("");
+            if let Some(number) = footnote_number(ctx, id) {
+                runs.push_str(&format!(
+                    "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/><w:vertAlign w:val=\"superscript\"/></w:rPr><w:footnoteReference w:id=\"{number}\"/></w:r>"
+                ));
+            } else {
+                ctx.warn("脚注", "脚注引用缺少对应注释文本，已按静态编号导出");
+                let number = node.get("attrs").and_then(|attrs| attrs.get("number")).and_then(Value::as_u64).unwrap_or(1);
+                runs.push_str(&format!(
+                    "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>[{number}]</w:t></w:r>"
+                ));
+            }
         } else if kind == "crossRef" {
-            ctx.warn("交叉引用", "交叉引用导出为静态文本，Word 中不会跟随题注更新");
             let attrs = node.get("attrs").unwrap_or(&Value::Null);
             let target_kind = attrs.get("kind").and_then(Value::as_str).unwrap_or("图");
             let number = attrs.get("number").and_then(Value::as_u64).unwrap_or(1);
+            let target_id = attrs.get("targetId").and_then(Value::as_str).unwrap_or("");
+            let bookmark = caption_bookmark(target_id, number, target_kind);
             runs.push_str(&format!(
-                "<w:r><w:t xml:space=\"preserve\">{} {}</w:t></w:r>",
-                esc(target_kind), number
+                "<w:r><w:t xml:space=\"preserve\">{} </w:t></w:r><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> REF {} \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>{}</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+                esc(target_kind), esc(&bookmark), number
             ));
         }
     }
@@ -1747,6 +2853,32 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
         }
     }
     runs
+}
+
+fn caption_bookmark(id: &str, number: u64, kind: &str) -> String {
+    let mut base: String = id.chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
+    if base.is_empty() {
+        base = format!("cap_{}", kind.chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect::<String>());
+    }
+    let head: String = base.chars().take(28).collect();
+    format!("_Ref_Cap_{}_{}", head, number)
+}
+
+fn footnote_number(ctx: &mut Ctx, id: &str) -> Option<u32> {
+    if id.is_empty() {
+        return None;
+    }
+    if let Some(number) = ctx.footnote_numbers.get(id) {
+        return Some(*number);
+    }
+    let text = ctx.footnote_texts.get(id)?.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let number = ctx.footnote_order.len() as u32 + 1;
+    ctx.footnote_numbers.insert(id.to_string(), number);
+    ctx.footnote_order.push((number, text));
+    Some(number)
 }
 
 fn comment_number(ctx: &mut Ctx, thread_id: &str) -> u32 {
@@ -2083,21 +3215,67 @@ fn render_image(node: &Value, ctx: &mut Ctx) -> String {
 
 fn render_table(node: &Value, ctx: &mut Ctx) -> String {
     let rows = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+    let cell_width = |cell: &Value| -> i64 {
+        cell.get("attrs")
+            .and_then(|attrs| attrs.get("colwidth"))
+            .and_then(Value::as_array)
+            .and_then(|values| values.first())
+            .and_then(Value::as_f64)
+            .map(|px| (px * 15.0).round() as i64)
+            .filter(|twips| *twips > 0)
+            .unwrap_or(1800)
+    };
     let max_cells = rows.iter().map(|row| row.get("content").and_then(Value::as_array).map(|cells| cells.len()).unwrap_or(0)).max().unwrap_or(1).max(1);
     let mut grid = String::new();
     for _ in 0..max_cells {
         grid.push_str("<w:gridCol w:w=\"1800\"/>");
     }
     let mut body = String::new();
+    let mut pending: Vec<(usize, usize)> = Vec::new();
     for row in rows {
         let mut cells = String::new();
-        for cell in row.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]) {
-            let colspan = cell.get("attrs").and_then(|attrs| attrs.get("colspan")).and_then(Value::as_u64).unwrap_or(1).max(1);
-            if cell.get("attrs").and_then(|attrs| attrs.get("rowspan")).and_then(Value::as_u64).unwrap_or(1) > 1 {
-                ctx.warn("合并单元格", "纵向合并未写入 docx，按普通单元格导出");
+        let mut column = 0usize;
+        let row_cells = row.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+        let mut index = 0usize;
+        loop {
+            if let Some(pos) = pending.iter().position(|(pending_column, _)| *pending_column == column) {
+                cells.push_str("<w:tc><w:tcPr><w:tcW w:w=\"1800\" w:type=\"dxa\"/><w:vMerge/></w:tcPr><w:p/></w:tc>");
+                if pending[pos].1 <= 1 {
+                    pending.remove(pos);
+                } else {
+                    pending[pos].1 -= 1;
+                }
+                column += 1;
+                continue;
             }
-            let span = if colspan > 1 { format!("<w:gridSpan w:val=\"{colspan}\"/>") } else { String::new() };
-            let width = 1800 * colspan;
+            if index >= row_cells.len() {
+                break;
+            }
+            let cell = &row_cells[index];
+            index += 1;
+            let attrs = cell.get("attrs");
+            let colspan = attrs.and_then(|value| value.get("colspan")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+            let rowspan = attrs.and_then(|value| value.get("rowspan")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+            let width = cell_width(cell) * colspan as i64;
+            let mut tcpr = format!("<w:tcW w:w=\"{width}\" w:type=\"dxa\"/>");
+            if colspan > 1 {
+                tcpr.push_str(&format!("<w:gridSpan w:val=\"{colspan}\"/>"));
+            }
+            if rowspan > 1 {
+                tcpr.push_str("<w:vMerge w:val=\"restart\"/>");
+                pending.push((column, rowspan - 1));
+            }
+            if let Some(shade) = attrs.and_then(|value| value.get("cellShading")).and_then(Value::as_str) {
+                let fill = shade.trim().trim_start_matches('#').to_uppercase();
+                if !fill.is_empty() {
+                    tcpr.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>"));
+                }
+            }
+            match attrs.and_then(|value| value.get("cellVAlign")).and_then(Value::as_str) {
+                Some("middle") | Some("center") => tcpr.push_str("<w:vAlign w:val=\"center\"/>"),
+                Some("bottom") => tcpr.push_str("<w:vAlign w:val=\"bottom\"/>"),
+                _ => {}
+            }
             let content = cell.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
             let mut paragraphs = String::new();
             for item in content {
@@ -2109,7 +3287,8 @@ fn render_table(node: &Value, ctx: &mut Ctx) -> String {
             if paragraphs.is_empty() {
                 paragraphs.push_str("<w:p/>");
             }
-            cells.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/>{span}</w:tcPr>{paragraphs}</w:tc>"));
+            cells.push_str(&format!("<w:tc><w:tcPr>{tcpr}</w:tcPr>{paragraphs}</w:tc>"));
+            column += colspan;
         }
         body.push_str(&format!("<w:tr>{cells}</w:tr>"));
     }
@@ -2197,6 +3376,23 @@ fn render_ordered_list(node: &Value, ctx: &mut Ctx) -> String {
     out
 }
 
+fn footnotes_xml(notes: &[(u32, String)]) -> String {
+    let mut body = String::new();
+    for (number, text) in notes {
+        let runs = text
+            .split('\n')
+            .map(esc)
+            .collect::<Vec<_>>()
+            .join("<w:br/>");
+        body.push_str(&format!(
+            "<w:footnote w:id=\"{number}\"><w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r><w:r><w:t xml:space=\"preserve\">{runs}</w:t></w:r></w:p></w:footnote>"
+        ));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:footnotes xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>{body}</w:footnotes>"
+    )
+}
+
 fn comments_xml(entries: &[(u32, String)]) -> String {
     let mut body = String::new();
     for (number, text) in entries {
@@ -2231,6 +3427,7 @@ fn content_types(
     footer: &bool,
     settings: &bool,
     comments: &bool,
+    footnotes: &bool,
     media: &[(String, Vec<u8>)],
 ) -> String {
     let mut defaults = String::from("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>");
@@ -2251,8 +3448,9 @@ fn content_types(
     let footer = if *footer { "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>" } else { "" };
     let settings = if *settings { "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>" } else { "" };
     let comments = if *comments { "<Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>" } else { "" };
+    let footnotes = if *footnotes { "<Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>" } else { "" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>{settings}{comments}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header1}{header2}{header3}{footer}</Types>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{defaults}<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>{settings}{comments}{footnotes}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>{header1}{header2}{header3}{footer}</Types>"
     )
 }
 
@@ -2264,14 +3462,15 @@ fn root_rels() -> String {
 
 fn styles_xml(custom_styles: &[Value]) -> String {
     let base = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W_NS}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"宋体\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"160\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"100\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/><w:spacing w:before=\"80\" w:after=\"80\"/></w:pPr><w:rPr><w:i/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"ListParagraph\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/></w:pPr></w:style></w:styles>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W_NS}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"宋体\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"160\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"100\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/><w:spacing w:before=\"80\" w:after=\"80\"/></w:pPr><w:rPr><w:i/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"ListParagraph\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/></w:pPr></w:style></w:styles>"
     );
     let extra = custom_styles
         .iter()
         .enumerate()
         .map(|(index, style)| custom_style_element(style, index))
         .collect::<String>();
-    base.replace("</w:styles>", &format!("{extra}</w:styles>"))
+    let footnote_styles = "<w:style w:type=\"paragraph\" w:styleId=\"FootnoteText\"><w:name w:val=\"footnote text\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"18\"/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"FootnoteReference\"><w:name w:val=\"footnote reference\"/><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Caption\"><w:name w:val=\"caption\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"120\" w:after=\"160\"/></w:pPr><w:rPr><w:sz w:val=\"21\"/></w:rPr></w:style>";
+    base.replace("</w:styles>", &format!("{footnote_styles}{extra}</w:styles>"))
 }
 
 fn core_xml(title: &str) -> String {
@@ -2324,6 +3523,71 @@ mod tests {
         assert!(imported.text.contains("标题"));
         assert!(imported.text.contains("正文"));
         assert_eq!(imported.page.as_ref().and_then(|value| value.get("header")).and_then(Value::as_str), Some("页眉"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_real_caption_seq_and_ref_fields() {
+        let path = temp_path("caption-fields");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "见" }, { "type": "crossRef", "attrs": { "targetId": "fig-a", "kind": "图", "number": 1 } }] },
+                { "type": "captionLine", "attrs": { "id": "fig-a", "kind": "图", "number": 1 }, "content": [{ "type": "text", "text": "演示图" }] }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        let result = export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        assert!(result.warnings.iter().all(|item| item.kind != "题注"));
+        assert!(result.warnings.iter().all(|item| item.kind != "交叉引用"));
+        let bytes = std::fs::read(&path).unwrap();
+        let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut document_xml = String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut document_xml).unwrap();
+        assert!(document_xml.contains("SEQ 图"));
+        assert!(document_xml.contains("REF _Ref_Cap_fig_a_1"));
+        assert!(document_xml.contains("w:bookmarkStart"));
+        assert!(document_xml.contains("w:fldCharType=\"separate\""));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn exports_real_footnotes_and_roundtrips() {
+        let path = temp_path("footnotes");
+        let document = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": "正文带脚注" },
+                    { "type": "footnoteRef", "attrs": { "id": "fn-a", "number": 1 } }
+                ] },
+                { "type": "footnoteList", "attrs": { "notes": [
+                    { "id": "fn-a", "text": "这是真正的脚注文本。" }
+                ] } }
+            ]
+        });
+        let page = json!({ "widthMm": 210, "heightMm": 297 });
+        let result = export_docx(path.to_string_lossy().as_ref(), &document, &page).unwrap();
+        assert!(result.bytes > 1000);
+        assert!(result.warnings.iter().all(|item| item.kind != "脚注"));
+        let bytes = std::fs::read(&path).unwrap();
+        let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut footnotes = String::new();
+        archive.by_name("word/footnotes.xml").unwrap().read_to_string(&mut footnotes).unwrap();
+        assert!(footnotes.contains("w:footnoteReference") || footnotes.contains("footnoteRef"));
+        assert!(footnotes.contains("这是真正的脚注文本。"));
+        let document_xml = {
+            let mut xml = String::new();
+            archive.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+            xml
+        };
+        assert!(document_xml.contains("<w:footnoteReference w:id=\"1\""));
+        assert!(!document_xml.contains("doc-footnote-list"));
+        let imported = import_docx(path.to_string_lossy().as_ref()).unwrap();
+        assert!(imported.text.contains("正文带脚注"));
+        let content = imported.document.get("content").and_then(Value::as_array).unwrap();
+        let notes = content.iter().find(|node| node.get("type").and_then(Value::as_str) == Some("footnoteList")).and_then(|node| node.pointer("/attrs/notes")).and_then(Value::as_array).cloned().unwrap_or_default();
+        assert!(notes.iter().any(|note| note.get("text").and_then(Value::as_str) == Some("这是真正的脚注文本。")));
         let _ = std::fs::remove_file(path);
     }
 

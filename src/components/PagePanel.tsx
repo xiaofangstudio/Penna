@@ -34,6 +34,7 @@ export function PagePanel({ page, onApply, onClose }: Props) {
   const [marginLeft, setMarginLeft] = useState(page.marginLeftMm);
   const [marginRight, setMarginRight] = useState(page.marginRightMm);
   const [header, setHeader] = useState(page.header);
+  const [footer, setFooter] = useState(page.footer ?? "");
   const [footerMode, setFooterMode] = useState<FooterMode>(page.footerMode ?? "both");
   const [headerFirst, setHeaderFirst] = useState(page.headerFirst ?? false);
   const [firstHeader, setFirstHeader] = useState(page.firstHeader ?? "");
@@ -98,7 +99,7 @@ export function PagePanel({ page, onApply, onClose }: Props) {
       marginLeftMm: left,
       marginRightMm: right,
       header: header.trim(),
-      footer: FOOTER_TEMPLATE[footerMode],
+      footer: footerMode === "none" ? "" : footer.trim() || FOOTER_TEMPLATE[footerMode],
       footerMode,
       headerFirst,
       firstHeader: headerFirst ? firstHeader.trim() : "",
@@ -156,6 +157,7 @@ export function PagePanel({ page, onApply, onClose }: Props) {
       <div className="page-panel-section">
         <span className="page-panel-label">页眉页脚 <em>应用到全部页</em></span>
         <label className="text-line"><span>页眉</span><input value={header} onChange={(event) => setHeader(event.target.value)} placeholder="留空则显示标题" /></label>
+        <label className="text-line"><span>页脚</span><input value={footer} disabled={footerMode === "none"} onChange={(event) => setFooter(event.target.value)} placeholder="留空用下方模板，可写 {page} / {pages}" /></label>
         <div className="mode-row" role="group" aria-label="页脚页码模式">
           {FOOTER_MODES.map((item) => (
             <button key={item.value} className={footerMode === item.value ? "active" : ""} onClick={() => setFooterMode(item.value)} title={item.label}>{item.label}</button>
@@ -207,6 +209,8 @@ export function PagePanel({ page, onApply, onClose }: Props) {
           setMarginLeft(A4_PAGE.marginLeftMm);
           setMarginRight(A4_PAGE.marginRightMm);
           setFooterMode("both");
+          setHeader("");
+          setFooter("");
           setHeaderFirst(false);
           setFirstHeader("");
           setEvenOdd(false);

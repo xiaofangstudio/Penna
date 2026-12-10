@@ -19,6 +19,10 @@ export type PageSettings = {
   marginLeftMm: number;
   marginRightMm: number;
   header: string;
+  headerFont?: string;
+  headerSize?: number;
+  headerBold?: boolean;
+  headerAlign?: "left" | "center" | "right";
   footer: string;
   footerMode: FooterMode;
   headerFirst: boolean;

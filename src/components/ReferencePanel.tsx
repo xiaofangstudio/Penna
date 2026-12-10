@@ -95,7 +95,7 @@ export function ReferencePanel({
                 {editing ? "保存脚注" : "插入到光标"}
               </button>
             </div>
-            <small>脚注编号自动重排；导出 docx 时作为文末注释，Word 脚注域不写入。</small>
+            <small>脚注自动编号；导出 docx 写入 Word 真脚注域（footnotes.xml），Word 里可继续增删并自动重排。</small>
           </div>
           <div className="reference-list">
             {footnotes.length === 0 ? <div className="reference-empty">还没有脚注。把光标放在要标注的位置，写内容后插入。</div> : null}

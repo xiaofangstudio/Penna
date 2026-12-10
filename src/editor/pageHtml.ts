@@ -109,7 +109,7 @@ export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtml
       return `<section class="page">
   <div class="page-header"><span>${header}</span><span>PENNA</span></div>
   <div class="page-content"><div class="penna-prose">${group.nodes.join("\n")}</div></div>
-  ${page.showPageNumber === false || footer === "" ? "" : `<div class="page-footer"><span>${footer}</span></div>`}
+  ${footer === "" ? "" : `<div class="page-footer"><span>${footer}</span></div>`}
 </section>`;
     })
     .join("\n");

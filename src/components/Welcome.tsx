@@ -1,8 +1,11 @@
+import { useMemo, useState } from "react";
 import { version } from "../../package.json";
 import type { RecentDocument } from "../lib/model";
 import { formatTime } from "../lib/model";
 import { PennaMark } from "./BrandMark";
 import { Icon } from "./Icons";
+
+type DraftInfo = { title: string; chars: number; at: number; path: string | null };
 
 type Props = {
   recents: RecentDocument[];
@@ -12,6 +15,9 @@ type Props = {
   onRemoveRecent: (path: string) => void;
   busy?: boolean;
   error?: string | null;
+  draft?: DraftInfo | null;
+  onRestoreDraft?: () => void;
+  onDiscardDraft?: () => void;
 };
 
 function MiniPage({ lines = 5 }: { lines?: number }) {
@@ -25,7 +31,18 @@ function MiniPage({ lines = 5 }: { lines?: number }) {
   );
 }
 
-export function Welcome({ recents, onNew, onOpen, onOpenRecent, onRemoveRecent, busy, error }: Props) {
+export function Welcome({ recents, onNew, onOpen, onOpenRecent, onRemoveRecent, busy, error, draft, onRestoreDraft, onDiscardDraft }: Props) {
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState<"time" | "name">("time");
+  const shown = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    const list = recents.filter((item) =>
+      keyword ? `${item.title} ${item.path}`.toLowerCase().includes(keyword) : true,
+    );
+    return order === "name"
+      ? list.slice().sort((a, b) => a.title.localeCompare(b.title, "zh-CN"))
+      : list;
+  }, [recents, query, order]);
   return (
     <div className="welcome" data-phase="welcome">
       <header className="welcome-bar">
@@ -86,8 +103,44 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, onRemoveRecent, 
               <span className="recent-kicker">DESK</span>
               <h2>最近文档</h2>
             </div>
-            <span className="local-badge"><i />仅本机</span>
+            <div className="recent-head-right">
+              {recents.length > 1 && (
+                <>
+                  <input
+                    className="recent-search"
+                    value={query}
+                    placeholder="搜标题或路径"
+                    aria-label="搜索最近文档"
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  <button
+                    className={`recent-order${order === "name" ? " on" : ""}`}
+                    onClick={() => setOrder(order === "time" ? "name" : "time")}
+                    title="切换排序"
+                  >
+                    {order === "time" ? "按最近" : "按名称"}
+                  </button>
+                </>
+              )}
+              <span className="local-badge"><i />仅本机</span>
+            </div>
           </div>
+
+          {draft && onRestoreDraft && onDiscardDraft ? (
+            <div className="draft-bar">
+              <span className="draft-badge">未保存</span>
+              <div className="draft-copy">
+                <strong>上次编辑还没存下来</strong>
+                <span>
+                  {draft.title || "未命名文档"} · {draft.chars.toLocaleString()} 字 · {formatTime(draft.at)}
+                </span>
+              </div>
+              <div className="draft-actions">
+                <button className="draft-restore" onClick={onRestoreDraft}>继续编辑</button>
+                <button className="draft-discard" onClick={onDiscardDraft}>丢弃</button>
+              </div>
+            </div>
+          ) : null}
 
           {recents.length === 0 ? (
             <button className="recent-empty" onClick={onNew}>
@@ -103,7 +156,7 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, onRemoveRecent, 
             </button>
           ) : (
             <div className="recent-grid">
-              {recents.map((item) => (
+              {shown.map((item) => (
                 <div key={item.path} className="recent-card-wrap">
                   <div
                     className="recent-card"
@@ -139,11 +192,17 @@ export function Welcome({ recents, onNew, onOpen, onOpenRecent, onRemoveRecent, 
                 <Icon name="plus" />
                 <span>新建空白文档</span>
               </button>
+              {shown.length === 0 && (
+                <div className="recent-nomatch">
+                  没有匹配「{query.trim()}」的文档
+                  <button onClick={() => setQuery("")}>清空搜索</button>
+                </div>
+              )}
             </div>
           )}
 
           <div className="recent-foot">
-            <span><Icon name="clock" size={15} /> 最近 8 份</span>
+            <span><Icon name="clock" size={15} /> {query.trim() ? `${shown.length} / ${recents.length} 份` : "最近 8 份"}</span>
             <span><Icon name="file" size={15} /> .docx / .txt</span>
           </div>
         </section>

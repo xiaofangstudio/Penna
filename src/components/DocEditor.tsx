@@ -16,7 +16,7 @@ import TextAlign from "@tiptap/extension-text-align";
 import Table from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
-import TableCell from "@tiptap/extension-table-cell";
+import { DocTableCell } from "../editor/DocTable";
 import type { PageMetrics, PageSettings } from "../lib/model";
 import { countText, MM_TO_PX, pageMetrics, PAPER_PRESETS, type CommentThread } from "../lib/model";
 import { PageGaps } from "../editor/PageGaps";
@@ -254,7 +254,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       Table.configure({ resizable: true, allowTableNodeSelection: true }),
       TableRow,
       TableHeader,
-      TableCell,
+      DocTableCell,
       DocImage.configure({ allowBase64: true, HTMLAttributes: { class: "doc-image" } }),
       DocToc,
       DocComment,
@@ -1033,7 +1033,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     const mode = page.footerMode ?? "both";
     if (mode === "none") return "";
     const template = mode === "page" ? "{page}" : page.footer || "第 {page} 页 / 共 {pages} 页";
-    return template.replace(/\{page\}/g, String(index + 1)).replace(/\{pages\}/g, String(pages));
+    const text = template.replace(/\{page\}/g, String(index + 1)).replace(/\{pages\}/g, String(pages));
+    // 导入的真实文件常带纯文字页脚（如名言），没有页码域时即便关了页码也要照原样显示。
+    if (!/\{page\}/.test(template) && template.trim() !== "") return text;
+    return page.showPageNumber === false ? "" : text;
   };
 
   const handleScroll = () => {
@@ -1834,10 +1837,18 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 </div>
               ) : null}
               <div className="page-header" style={{ top: index * stride + headerTop, width: metrics.pageWidth }}>
-                <span>{headerForPage(index)}</span>
+                <span
+                  style={{
+                    fontFamily: page.headerFont || undefined,
+                    fontSize: page.headerSize ? `${page.headerSize}pt` : undefined,
+                    fontWeight: page.headerBold ? 700 : undefined
+                  }}
+                >
+                  {headerForPage(index)}
+                </span>
                 <span className="page-header-mark">PENNA</span>
               </div>
-              {page.showPageNumber !== false && footerText(index) !== "" ? (
+              {footerText(index) !== "" ? (
                 <div
                   className="page-footer"
                   style={{ top: index * stride + footerTop, width: metrics.pageWidth, justifyContent: footerAlign }}

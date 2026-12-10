@@ -1,7 +1,7 @@
 {
   "name": "penna",
   "private": true,
-  "version": "1.30.0",
+  "version": "1.36.1",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -49,3 +49,4 @@
     "vite": "^5.4.11"
   }
 }
+
