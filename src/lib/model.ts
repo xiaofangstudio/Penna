@@ -19,6 +19,10 @@ export type PageSettings = {
   marginLeftMm: number;
   marginRightMm: number;
   header: string;
+  /** 页眉距页边距离（mm，对应 docx 的 w:header）；缺省时按上边距推算 */
+  headerDistanceMm?: number;
+  /** 页脚距页边距离（mm，对应 docx 的 w:footer） */
+  footerDistanceMm?: number;
   headerFont?: string;
   headerSize?: number;
   headerBold?: boolean;

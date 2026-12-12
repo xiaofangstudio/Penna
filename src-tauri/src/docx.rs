@@ -129,12 +129,15 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     let theme_xml = read_entry(&mut zip, "word/theme/theme1.xml").unwrap_or_default();
     let numbering_xml = read_entry(&mut zip, "word/numbering.xml").unwrap_or_default();
     let styles = StyleSheet::parse(&styles_xml, &theme_xml, &numbering_xml);
+    // 中文 Word 默认开着“文档网格”：每行高度会被吸附到 linePitch（常见 312 twips = 15.6pt）。
+    // 不还原这条规则，一页会比 Word 多塞两行，翻页位置全错。
+    let grid_px = doc_grid_px(body);
     let mut blocks = Vec::new();
     let mut page_value = None;
     let mut warnings = scan_degradations(&document_xml);
     for child in body.children().filter(Node::is_element) {
         if child.has_tag_name((W_NS, "p")) {
-            if let Some(mut node) = parse_paragraph(child, &styles, &rels, &media, &footnotes, &mut warnings) {
+            if let Some(mut node) = parse_paragraph(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px) {
                 let extras = detach_wide_images(&mut node);
                 if !node.get("content").and_then(Value::as_array).map(|items| items.is_empty()).unwrap_or(false) {
                     push_block(&mut blocks, node);
@@ -147,13 +150,13 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
             let boxes: Vec<Node> = child.descendants().filter(|node| node.has_tag_name((W_NS, "txbxContent"))).collect();
             for txbx in boxes {
                 for inner in txbx.children().filter(|node| node.has_tag_name((W_NS, "p"))) {
-                    if let Some(value) = parse_paragraph(inner, &styles, &rels, &media, &footnotes, &mut warnings) {
+                    if let Some(value) = parse_paragraph(inner, &styles, &rels, &media, &footnotes, &mut warnings, grid_px) {
                         push_block(&mut blocks, value);
                     }
                 }
             }
         } else if child.has_tag_name((W_NS, "tbl")) {
-            blocks.push(parse_table(child, &styles, &rels, &media, &footnotes, &mut warnings));
+            blocks.push(parse_table(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px));
         } else if child.has_tag_name((W_NS, "sectPr")) {
             page_value = Some(parse_page(child, &rels, &mut zip));
         }
@@ -1559,6 +1562,22 @@ fn num_format_css(fmt: &str) -> &'static str {
     }
 }
 
+/// 读取 sectPr 里的文档网格行距（px）。type 为 lines / linesAndChars 时 Word 会把每行吸附到 linePitch。
+fn doc_grid_px(body: Node) -> Option<f64> {
+    let sect = body.children().filter(Node::is_element).find(|node| node.has_tag_name((W_NS, "sectPr")))?;
+    let grid = find_child(sect, "docGrid")?;
+    let kind = grid.attribute((W_NS, "type")).unwrap_or("default");
+    if kind != "lines" && kind != "linesAndChars" {
+        return None;
+    }
+    let pitch = grid.attribute((W_NS, "linePitch")).and_then(|value| value.trim().parse::<f64>().ok())?;
+    if pitch <= 0.0 {
+        return None;
+    }
+    // 312 twips = 15.6pt = 20.8px
+    Some((pitch * 96.0 / 1440.0 * 100.0).round() / 100.0)
+}
+
 fn parse_paragraph(
     paragraph: Node,
     styles: &StyleSheet,
@@ -1566,6 +1585,7 @@ fn parse_paragraph(
     media: &HashMap<String, Vec<u8>>,
     footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
+    grid_px: Option<f64>,
 ) -> Option<Value> {
     let (base_run, para) = styles.resolve_paragraph(paragraph);
     let content_base = base_run.clone();
@@ -1612,7 +1632,16 @@ fn parse_paragraph(
         let ratio = (ratio * 100.0).round() / 100.0;
         if (0.5..=4.0).contains(&ratio) {
             attrs.insert("lineHeight".into(), json!(ratio));
-            let px_height = (ratio * font_pt * 96.0 / 72.0 * 10.0).round() / 10.0;
+            let mut px_height = (ratio * font_pt * 96.0 / 72.0 * 10.0).round() / 10.0;
+            // 文档网格：行距不是「固定值」时，这一行占几个格就顶几格高。
+            // Word 的固定行距（lineRule=exact）优先级高于文档网格，不再吸附到网格，
+            // 否则 15pt 固定行距会被拉到 15.6pt 网格高度，每页少排两行。
+            if rule != "exact" {
+                if let Some(grid) = grid_px.filter(|value| *value > 0.0) {
+                    let rows = (px_height / grid - 1e-6).ceil().max(1.0);
+                    px_height = (rows * grid * 10.0).round() / 10.0;
+                }
+            }
             if px_height > 0.0 {
                 attrs.insert("lineHeightPx".into(), json!(px_height));
             }
@@ -1683,6 +1712,7 @@ fn parse_table(
     media: &HashMap<String, Vec<u8>>,
     footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
+    grid_px: Option<f64>,
 ) -> Value {
     let grid: Vec<f64> = table
         .children()
@@ -1728,7 +1758,7 @@ fn parse_table(
             let mut content = Vec::new();
             for child in cell.children().filter(Node::is_element) {
                 if child.has_tag_name((W_NS, "p")) {
-                    if let Some(node) = parse_paragraph(child, styles, rels, media, footnotes, warnings) {
+                    if let Some(node) = parse_paragraph(child, styles, rels, media, footnotes, warnings, grid_px) {
                         content.push(node);
                     }
                 } else if child.has_tag_name((W_NS, "tbl")) {
@@ -1818,6 +1848,18 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
             }
         }
     }
+    // 页眉/页脚距页边的距离（w:header / w:footer）。Word 里页眉常常落在正文上边距以外，
+    // 这时正文会被页眉顶下去，必须按真实距离定位，否则页眉会飘到纸张最顶端、分页也会偏。
+    let mut header_distance = 12.7;
+    let mut footer_distance = 12.7;
+    if let Some(margin) = find_child(sect, "pgMar") {
+        if let Some(raw) = margin.attribute((W_NS, "header")).and_then(|item| item.parse::<f64>().ok()) {
+            header_distance = (raw / 1440.0 * 25.4 * 10.0).round() / 10.0;
+        }
+        if let Some(raw) = margin.attribute((W_NS, "footer")).and_then(|item| item.parse::<f64>().ok()) {
+            footer_distance = (raw / 1440.0 * 25.4 * 10.0).round() / 10.0;
+        }
+    }
     let paper = if (width - 210.0).abs() < 3.0 && (height - 297.0).abs() < 3.0 {
         "A4"
     } else if (width - 148.0).abs() < 3.0 && (height - 210.0).abs() < 3.0 {
@@ -1859,6 +1901,8 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
         "marginRightMm": right,
         "marginBottomMm": bottom,
         "marginLeftMm": left,
+        "headerDistanceMm": header_distance,
+        "footerDistanceMm": footer_distance,
         "header": header,
         "headerFont": header_font,
         "headerSize": header_size,
@@ -1869,7 +1913,10 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
         "showPageNumber": footer_xml.contains("PAGE"),
         "headerFirst": header_first,
         "firstHeader": first_header,
-        "evenHeader": even_header
+        "evenHeader": even_header,
+        // 原稿页眉的原始 XML：页眉字号常来自「页眉」样式、还带制表位和被缩放的宽度，
+        // 自己重新拼一份很容易差几个字就折行，这里留原文，导出时优先原样写回。
+        "headerRaw": if header_xml.contains("<w:hdr") { header_xml } else { String::new() }
     })
 }
 
@@ -2330,6 +2377,28 @@ fn watermark_text(page: &Value) -> String {
 
 fn header_part(text: &str, align: &str, page: &Value) -> String {
     let wm = watermark_text(page);
+    // 原稿页眉原文可用时一字不改地写回：字号/字体/制表位/缩进全保留，避免重新排版把一行挤成两行
+    if wm.is_empty() && !text.is_empty() {
+        if let Some(raw) = page.get("headerRaw").and_then(Value::as_str) {
+            let raw = raw.trim();
+            if raw.contains("<w:hdr") {
+                // 原稿页眉字号来自「页眉」样式，导出包里没有那份样式时 Word 会退回正文默认字号，
+                // 一行就被挤成两行；这里把字号显式写进每个 run 的 rPr。
+                let size = page.get("headerSize").and_then(Value::as_f64).unwrap_or(0.0);
+                if size > 0.0 && !raw.contains("<w:sz ") {
+                    let half = (size * 2.0).round() as i64;
+                    // 原稿那行页眉刚好压到右边界（Word 会自己压缩字距挤进一行），
+                    // 这里顺手补一点负字距，避免 Word 重新打开时折成两行。
+                    let patched = raw.replace(
+                        "</w:rPr>",
+                        &format!("<w:sz w:val=\"{half}\"/><w:szCs w:val=\"{half}\"/><w:spacing w:val=\"-6\"/></w:rPr>"),
+                    );
+                    return patched;
+                }
+                return raw.to_string();
+            }
+        }
+    }
     let mut body = String::new();
     if !wm.is_empty() {
         let color = page
@@ -2502,13 +2571,15 @@ fn section_xml(page: &Value, has_rels: bool) -> String {
         )
     };
     format!(
-        "<w:sectPr>{header}{first}{even}{footer}{border}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>{title_pg}</w:sectPr>",
+        "<w:sectPr>{header}{first}{even}{footer}{border}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>{title_pg}</w:sectPr>",
         twip(width),
         twip(height),
         twip(top),
         twip(right),
         twip(bottom),
-        twip(left)
+        twip(left),
+        twip(page.get("headerDistanceMm").and_then(Value::as_f64).filter(|v| *v > 0.0).unwrap_or(12.7)),
+        twip(page.get("footerDistanceMm").and_then(Value::as_f64).filter(|v| *v > 0.0).unwrap_or(12.7))
     )
 }
 

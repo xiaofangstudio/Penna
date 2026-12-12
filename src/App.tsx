@@ -411,7 +411,7 @@ export function App() {
 
   const exportPageAt = async (kind: "PDF" | "HTML", extension: "pdf" | "html") => {
     if (!editorRef.current) return;
-    const html = editorRef.current.getPageHtml();
+    const html = await editorRef.current.getPageHtml();
     if (!html) {
       setError("当前文档无法生成分页结果。");
       return;
@@ -449,9 +449,9 @@ export function App() {
     }
   };
 
-  const printDocument = () => {
+  const printDocument = async () => {
     if (!editorRef.current) return;
-    const html = editorRef.current.getPageHtml();
+    const html = await editorRef.current.getPageHtml();
     if (!html) {
       setError("当前文档无法生成打印分页。");
       return;
@@ -516,15 +516,15 @@ export function App() {
         hits: (query: string, options: { ignoreWidth: boolean; wholeWord: boolean }) =>
           editorRef.current?.searchHits(query, options) ?? [],
       },
-      exportHtml: () => editorRef.current?.getPageHtml() ?? "",
+      exportHtml: () => editorRef.current?.getPageHtml() ?? Promise.resolve(""),
       exportMarkdown: () => documentToMarkdown(editorRef.current?.getJSON() ?? freshDocument().document, documentRef.current.title),
       exportHtmlTo: async (target: string) => {
-        const html = editorRef.current?.getPageHtml() ?? "";
+        const html = (await editorRef.current?.getPageHtml()) ?? "";
         if (!html) return null;
         return writeTextFile(target, html);
       },
       exportPdfTo: async (target: string) => {
-        const html = editorRef.current?.getPageHtml() ?? "";
+        const html = (await editorRef.current?.getPageHtml()) ?? "";
         if (!html) return null;
         return exportPdf(target, html);
       },

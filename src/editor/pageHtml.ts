@@ -6,6 +6,8 @@ export type PageHtmlInput = {
   pages: number;
   blockPages: number[];
   title: string;
+  /** 量版模式：全部内容塞进一个不限高的页面，用来在导出前量真实高度（导出分页要用它，不能用编辑器的近似值）。 */
+  measure?: boolean;
 };
 
 const escapeHtml = (value: string) =>
@@ -27,13 +29,17 @@ html, body { margin: 0; padding: 0; }
 body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .page { position: relative; width: var(--page-w); height: var(--page-h); margin: 0 auto 22px; background: #fff; overflow: hidden; break-after: page; page-break-after: always; }
 .page:last-child { break-after: auto; page-break-after: auto; }
-.page-header, .page-footer { position: absolute; left: var(--ml); right: var(--mr); height: 5mm; display: flex; align-items: center; color: #8f97a8; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8pt; letter-spacing: .05em; }
-.page-header { top: var(--header-top); justify-content: space-between; border-bottom: .35pt solid #e3e7f0; }
+.page-header, .page-footer { position: absolute; left: var(--ml); right: var(--mr); height: 5mm; display: flex; align-items: center; color: #8f97a8; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8pt; }
+.page-header { top: var(--header-top); justify-content: space-between; gap: 6mm; border-bottom: .35pt solid #e3e7f0; }
+/* 页眉正文不许折行：原稿 Word 里就是一行，折了说明我们给的宽度比 Word 窄 */
+.page-header > span:first-child { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.page-header > span:last-child { flex: 0 0 auto; letter-spacing: .05em; }
 .page-footer { top: var(--footer-top); justify-content: var(--footer-justify); border-top: .35pt solid #e3e7f0; }
-.page-content { height: 100%; padding: var(--mt) var(--mr) var(--mb) var(--ml); overflow: hidden; }
-.penna-prose { color: #222733; font-size: 12pt; line-height: 1.78; word-break: break-word; }
+.page-content { position: absolute; top: var(--ct, var(--mt)); left: var(--ml); width: calc(var(--page-w) - var(--ml) - var(--mr)); height: calc(var(--page-h) - var(--ct, var(--mt)) - var(--mb)); overflow: hidden; }
+.penna-prose { color: #222733; font-size: 10.5pt; line-height: 1.78; word-break: break-word; white-space: break-spaces; }
 .penna-prose > * { margin-top: 0; }
-.penna-prose p { margin: 0 0 .55em; min-height: 1.78em; }
+/* 必须与编辑器 theme.css 完全一致，否则导出 PDF 的行距比屏上大一截，页数/分页都对不上 */
+.penna-prose p { margin: 0 0 10px; }
 .penna-prose h1 { font-size: 26pt; line-height: 1.3; margin: .55em 0 .35em; font-weight: 700; }
 .penna-prose h2 { font-size: 20pt; line-height: 1.35; margin: .55em 0 .3em; font-weight: 700; }
 .penna-prose h3 { font-size: 16pt; line-height: 1.4; margin: .5em 0 .25em; font-weight: 700; }
@@ -51,8 +57,8 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose img[data-align="left"] { margin-left: 0; margin-right: auto; }
 .penna-prose img[data-align="center"] { margin-left: auto; margin-right: auto; }
 .penna-prose img[data-align="right"] { margin-left: auto; margin-right: 0; }
-.penna-prose table { width: 100%; border-collapse: collapse; margin: .6em 0; table-layout: fixed; }
-.penna-prose th, .penna-prose td { border: .5pt solid #c8cfdd; padding: .25em .4em; vertical-align: top; font-size: 10.5pt; }
+.penna-prose table { width: 100%; border-collapse: collapse; margin: 4px 0 13px; table-layout: fixed; }
+.penna-prose th, .penna-prose td { border: 1px solid #d3d9e5; padding: 5px 7px; vertical-align: top; }
 .penna-prose th { background: #f2f5fa; font-weight: 700; }
 .penna-prose .selectedCell:after { display: none; }
 .penna-prose .tableWrapper { overflow: visible; }
@@ -73,23 +79,45 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose .doc-caption-prefix { font-weight: 700; color: #222733; }
 .penna-prose .doc-cross-ref { color: #2f6fdd; }
 @page { size: var(--page-size); margin: 0; }
+/* 量版页：不限高、不裁切，仅供导出前测量每个块的真实高度 */
+.page.measure-page { height: auto; overflow: visible; }
+.page.measure-page .page-content { position: static; height: auto; width: auto; overflow: visible; margin: var(--ct, var(--mt)) var(--mr) var(--mb) var(--ml); }
 @media screen { body { padding: 24px 0 40px; } .page { box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 14px 34px rgba(31,36,48,.10); } }
 @media print { body { background: #fff; padding: 0; } .page { margin: 0; box-shadow: none; } }
 `;
 
-export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtmlInput): string {
+export function buildPageHtml({ root, page, pages, blockPages, title, measure }: PageHtmlInput): string {
   const blocks = Array.from(root.children).filter((element) => {
     if (!(element instanceof HTMLElement)) return false;
-    if (element.classList.contains("page-gap")) return false;
     return element.tagName !== "BR";
   }) as HTMLElement[];
   const pageOf = (index: number) => Math.min(Math.max(1, blockPages[index] ?? pages), Math.max(1, pages));
-  const groups: { nodes: string[] }[] = Array.from({ length: Math.max(1, pages) }, () => ({ nodes: [] }));
+  const groups: { nodes: string[] }[] = Array.from({ length: measure ? 1 : Math.max(1, pages) }, () => ({ nodes: [] }));
   blocks.forEach((block, index) => {
     const clone = block.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll(".page-gap").forEach((gap) => gap.remove());
-    clone.querySelectorAll(".column-resize-handle").forEach((handle) => handle.remove());
-    clone.querySelectorAll(".resize-cursor").forEach((node) => node.classList.remove("resize-cursor"));
+    // 分页标记是挂在一个真实段落上的装饰（page-gap 类 + padding-top 撑开分页），
+    // 这里要把装饰去掉但不能把段落本身丢掉，否则每页第一段会整段消失。
+    if (clone.classList.contains("page-gap")) {
+      clone.classList.remove("page-gap");
+      clone.style.paddingTop = "0";
+      clone.removeAttribute("data-page");
+    }
+    clone.querySelectorAll(".page-gap").forEach((gap) => {
+      const element = gap as HTMLElement;
+      element.classList.remove("page-gap");
+      element.style.paddingTop = "0";
+      element.removeAttribute("data-page");
+    });
+    // 段落自己的字体（strut）必须和正文 run 一致，否则两种字体的行盒高度不一样，
+    // 每行会多出 0.6~1.3px，整页就少排两三行、和 Word 的分页对不上。
+    if (/^(P|H[1-6]|LI|BLOCKQUOTE)$/.test(clone.tagName)) {
+      const firstStyled = clone.querySelector('span[style*="font-family"], span[style*="font-size"]') as HTMLElement | null;
+      if (firstStyled) {
+        if (firstStyled.style.fontFamily) clone.style.fontFamily = firstStyled.style.fontFamily;
+        if (firstStyled.style.fontSize) clone.style.fontSize = firstStyled.style.fontSize;
+      }
+    }
+    clone.querySelectorAll(".column-resize-handle").forEach((handle) => handle.remove());    clone.querySelectorAll(".resize-cursor").forEach((node) => node.classList.remove("resize-cursor"));
     clone.querySelectorAll("[contenteditable]").forEach((node) => node.removeAttribute("contenteditable"));
     clone.querySelectorAll(".ProseMirror-selectednode, .selectedCell, .is-editor-empty").forEach((node) => {
       node.classList.remove("ProseMirror-selectednode", "selectedCell", "is-editor-empty");
@@ -99,23 +127,37 @@ export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtml
       span.replaceWith(...text);
     });
     clone.classList.remove("ProseMirror-selectednode");
-    groups[pageOf(index) - 1].nodes.push(clone.outerHTML);
+    clone.setAttribute("data-block-index", String(index));
+    groups[measure ? 0 : pageOf(index) - 1].nodes.push(clone.outerHTML);
   });
 
   const pageMarkup = groups
     .map((group, index) => {
       const header = escapeHtml(page.header || title || " ");
       const footer = escapeHtml(footerText(page, index, groups.length));
+      if (measure) {
+        return `<section class="page measure-page">
+  <div class="page-content measure-content"><div class="penna-prose">${group.nodes.join("")}</div></div>
+</section>`;
+      }
+      // 原稿有自己的页眉时不要塞品牌名，Word 里页眉就一行，多一个 PENNA 会把页眉挤到折行/截断
+      const brand = page.header ? "" : "<span>PENNA</span>";
       return `<section class="page">
-  <div class="page-header"><span>${header}</span><span>PENNA</span></div>
-  <div class="page-content"><div class="penna-prose">${group.nodes.join("\n")}</div></div>
+  <div class="page-header"><span>${header}</span>${brand}</div>
+  <div class="page-content"><div class="penna-prose">${group.nodes.join("")}</div></div>
   ${footer === "" ? "" : `<div class="page-footer"><span>${footer}</span></div>`}
 </section>`;
     })
     .join("\n");
 
-  const headerTop = Math.max(4, page.marginTopMm - 7).toFixed(2);
-  const footerTop = (page.heightMm - Math.max(6, page.marginBottomMm - 3)).toFixed(2);
+  const headerDistance = page.headerDistanceMm ?? Math.max(4, page.marginTopMm - 7);
+  const footerDistance = page.footerDistanceMm ?? Math.max(6, page.marginBottomMm - 3);
+  const headerTop = headerDistance.toFixed(2);
+  const footerTop = (page.heightMm - footerDistance - 5).toFixed(2);
+  // Word 的页眉常落在上边距以外，正文会被页眉顶下去：正文起点取「上边距」和「页眉底 + 一点间距」的较大值
+  const contentTop = page.header
+    ? Math.max(page.marginTopMm, headerDistance + 8).toFixed(2)
+    : page.marginTopMm.toFixed(2);
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -123,7 +165,7 @@ export function buildPageHtml({ root, page, pages, blockPages, title }: PageHtml
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title || "Penna 文档")}</title>
-<style>:root { --page-w: ${page.widthMm}mm; --page-h: ${page.heightMm}mm; --page-size: ${page.widthMm}mm ${page.heightMm}mm; --mt: ${page.marginTopMm}mm; --mb: ${page.marginBottomMm}mm; --ml: ${page.marginLeftMm}mm; --mr: ${page.marginRightMm}mm; --header-top: ${headerTop}mm; --footer-top: ${footerTop}mm; --footer-justify: ${footerAlign(page)}; }
+<style>:root { --page-w: ${page.widthMm}mm; --page-h: ${page.heightMm}mm; --page-size: ${page.widthMm}mm ${page.heightMm}mm; --mt: ${page.marginTopMm}mm; --mb: ${page.marginBottomMm}mm; --ml: ${page.marginLeftMm}mm; --mr: ${page.marginRightMm}mm; --header-top: ${headerTop}mm; --footer-top: ${footerTop}mm; --ct: ${contentTop}mm; --footer-justify: ${footerAlign(page)}; }
 ${documentCss}</style>
 </head>
 <body>

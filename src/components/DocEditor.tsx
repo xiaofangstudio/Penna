@@ -31,7 +31,7 @@ import { loadStyleBook, mergeStyleBook, saveStyleBook, styleDetail, type BlockSt
 import { convertChinese } from "../lib/zhConvert";
 import { SearchHighlight, findMatches } from "../editor/search";
 import { TextFx } from "../editor/TextFx";
-import { buildPageHtml } from "../editor/pageHtml";
+import { buildExportHtml } from "../editor/exportPages";
 import { Typography } from "../editor/Typography";
 import { PennaMark } from "./BrandMark";
 import { FormatBar } from "./FormatBar";
@@ -65,7 +65,7 @@ export type EditorHandle = {
   commentMarks: () => { id: string; resolved: boolean }[];
   searchHits: (query: string, options: { ignoreWidth: boolean; wholeWord: boolean }) => { from: number; to: number }[];
   selectionText: () => string;
-  getPageHtml: () => string;
+  getPageHtml: () => Promise<string>;
   addFootnote: (text: string) => boolean;
   footnotes: () => Footnote[];
   updateFootnote: (id: string, text: string) => boolean;
@@ -713,16 +713,10 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     commentMarks,
     searchHits: (query, options) => (editor ? findMatches(editor.state.doc, query, options) : []),
     selectionText,
-    getPageHtml: () => {
+    getPageHtml: async () => {
       if (!editor) return "";
       const result = paginate(editor, metrics);
-      return buildPageHtml({
-        root: editor.view.dom,
-        page,
-        pages: result.pages,
-        blockPages: result.blockPages,
-        title: props.title,
-      });
+      return buildExportHtml({ root: editor.view.dom, page, title: props.title, fallback: result });
     },
     addFootnote: (text: string) => withReferenceChange(() => (editor ? addFootnote(editor, text) : false)),
     footnotes: () => (editor ? listFootnotes(editor) : []),
@@ -1846,7 +1840,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                 >
                   {headerForPage(index)}
                 </span>
-                <span className="page-header-mark">PENNA</span>
+                {page.header ? null : <span className="page-header-mark">PENNA</span>}
               </div>
               {footerText(index) !== "" ? (
                 <div
