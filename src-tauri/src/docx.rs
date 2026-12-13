@@ -1775,10 +1775,15 @@ fn parse_table(
                 .and_then(|node| node.attribute((W_NS, "w")))
                 .and_then(|value| value.trim().parse::<f64>().ok())
                 .map(|twips| ((twips * 96.0 / 1440.0) * 10.0).round() / 10.0);
-            let width = explicit_width.or_else(|| {
-                let total: f64 = (0..colspan).filter_map(|offset| grid.get(column + offset).copied()).sum();
-                if total > 0.0 { Some(total) } else { None }
-            });
+            // 列宽：优先按 tblGrid 切片给「每一列」都写上宽度。
+            // 只给合计宽度的话，表头合并单元格（gridSpan）会把整表列宽吃掉，
+            // 后面几列在 Tiptap 的 colgroup 里只剩 25px，文字竖着挤成一大坨。
+            let grid_slice: Vec<f64> = (0..colspan).filter_map(|offset| grid.get(column + offset).copied()).collect();
+            let width: Option<Vec<f64>> = if grid_slice.len() == colspan && grid_slice.iter().all(|value| *value > 0.0) {
+                Some(grid_slice)
+            } else {
+                explicit_width.map(|value| vec![value])
+            };
             let shading = props
                 .and_then(|node| find_child(node, "shd"))
                 .and_then(|node| node.attribute((W_NS, "fill")))
@@ -1795,7 +1800,7 @@ fn parse_table(
             let mut attrs = Map::new();
             attrs.insert("colspan".into(), json!(colspan));
             attrs.insert("rowspan".into(), json!(1));
-            attrs.insert("colwidth".into(), width.map(|value| json!([value])).unwrap_or(Value::Null));
+            attrs.insert("colwidth".into(), width.map(|values| json!(values)).unwrap_or(Value::Null));
             if let Some(shade) = shading {
                 attrs.insert("cellShading".into(), json!(shade));
             }
@@ -3286,21 +3291,45 @@ fn render_image(node: &Value, ctx: &mut Ctx) -> String {
 
 fn render_table(node: &Value, ctx: &mut Ctx) -> String {
     let rows = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
-    let cell_width = |cell: &Value| -> i64 {
+    let cell_widths = |cell: &Value| -> Vec<f64> {
         cell.get("attrs")
             .and_then(|attrs| attrs.get("colwidth"))
             .and_then(Value::as_array)
-            .and_then(|values| values.first())
-            .and_then(Value::as_f64)
-            .map(|px| (px * 15.0).round() as i64)
-            .filter(|twips| *twips > 0)
-            .unwrap_or(1800)
+            .map(|values| values.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default()
     };
-    let max_cells = rows.iter().map(|row| row.get("content").and_then(Value::as_array).map(|cells| cells.len()).unwrap_or(0)).max().unwrap_or(1).max(1);
-    let mut grid = String::new();
-    for _ in 0..max_cells {
-        grid.push_str("<w:gridCol w:w=\"1800\"/>");
+    // 先按列把宽度算出来：Word 的 tblGrid 只有一份，每条 <w:gridCol> 对应一列。
+    // 以前这里一律写 1800，导出的表格四列等宽，原稿的列宽就没了。
+    let mut col_tw: Vec<i64> = Vec::new();
+    for row in rows {
+        let row_cells = row.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
+        let mut column = 0usize;
+        for cell in row_cells {
+            let attrs = cell.get("attrs");
+            let colspan = attrs.and_then(|value| value.get("colspan")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+            let widths = cell_widths(cell);
+            for offset in 0..colspan {
+                let px = widths.get(offset).copied().or_else(|| widths.first().copied()).unwrap_or(0.0);
+                let tw = if px > 0.0 { (px * 15.0).round() as i64 } else { 1800 };
+                if col_tw.len() <= column + offset {
+                    col_tw.resize(column + offset + 1, 1800);
+                }
+                col_tw[column + offset] = col_tw[column + offset].max(tw);
+            }
+            column += colspan;
+        }
     }
+    if col_tw.is_empty() {
+        col_tw.push(1800);
+    }
+    let max_cells = col_tw.len();
+    let mut grid = String::new();
+    for tw in &col_tw {
+        grid.push_str(&format!("<w:gridCol w:w=\"{tw}\"/>"));
+    }
+    let span_tw = |column: usize, colspan: usize| -> i64 {
+        (0..colspan).map(|offset| col_tw.get(column + offset).copied().unwrap_or(1800)).sum()
+    };
     let mut body = String::new();
     let mut pending: Vec<(usize, usize)> = Vec::new();
     for row in rows {
@@ -3310,7 +3339,7 @@ fn render_table(node: &Value, ctx: &mut Ctx) -> String {
         let mut index = 0usize;
         loop {
             if let Some(pos) = pending.iter().position(|(pending_column, _)| *pending_column == column) {
-                cells.push_str("<w:tc><w:tcPr><w:tcW w:w=\"1800\" w:type=\"dxa\"/><w:vMerge/></w:tcPr><w:p/></w:tc>");
+                cells.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/><w:vMerge/></w:tcPr><w:p/></w:tc>", span_tw(column, 1)));
                 if pending[pos].1 <= 1 {
                     pending.remove(pos);
                 } else {
@@ -3327,7 +3356,7 @@ fn render_table(node: &Value, ctx: &mut Ctx) -> String {
             let attrs = cell.get("attrs");
             let colspan = attrs.and_then(|value| value.get("colspan")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
             let rowspan = attrs.and_then(|value| value.get("rowspan")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
-            let width = cell_width(cell) * colspan as i64;
+            let width = span_tw(column, colspan);
             let mut tcpr = format!("<w:tcW w:w=\"{width}\" w:type=\"dxa\"/>");
             if colspan > 1 {
                 tcpr.push_str(&format!("<w:gridSpan w:val=\"{colspan}\"/>"));
