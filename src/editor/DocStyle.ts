@@ -53,6 +53,8 @@ function renderStyle(attributes: StyleAttrs) {
 export type ParaAttrs = {
   lineHeight?: number | null;
   lineHeightPx?: number | null;
+  lineRule?: string | null;
+  pageBreakBefore?: boolean | null;
   paraShading?: string | null;
   paraBorder?: string | null;
   paraBorderColor?: string | null;
@@ -145,6 +147,20 @@ export const DocStyled = Extension.create({
               attributes.lineHeightPx === null || attributes.lineHeightPx === undefined
                 ? {}
                 : { "data-line-height-px": String(Number(attributes.lineHeightPx)) },
+          },
+          lineRule: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.getAttribute("data-line-rule") || null,
+            renderHTML: (attributes: StyleAttrs) => {
+              const value = typeof attributes.lineRule === "string" ? attributes.lineRule : "";
+              return value ? { "data-line-rule": value } : {};
+            },
+          },
+          pageBreakBefore: {
+            default: false,
+            parseHTML: (element: HTMLElement) => element.hasAttribute("data-page-break-before"),
+            renderHTML: (attributes: StyleAttrs) =>
+              attributes.pageBreakBefore ? { "data-page-break-before": "1" } : {},
           },
           paraShading: {
             default: "",

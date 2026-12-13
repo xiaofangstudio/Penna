@@ -139,7 +139,11 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
         if child.has_tag_name((W_NS, "p")) {
             if let Some(mut node) = parse_paragraph(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px) {
                 let extras = detach_wide_images(&mut node);
-                if !node.get("content").and_then(Value::as_array).map(|items| items.is_empty()).unwrap_or(false) {
+                // 空段落也是排版的一部分（段前距、占位、分页），必须保留，否则整篇会少排几页。
+                // 但「固定行距」的空段落常常只是 Word 留下的 15pt 占位，保留反而会多顶出一页，跳过。
+                let empty = node.get("content").and_then(Value::as_array).map(|items| items.is_empty()).unwrap_or(false);
+                let exact = node.get("attrs").and_then(|a| a.get("lineRule")).and_then(Value::as_str) == Some("exact");
+                if !(empty && exact) {
                     push_block(&mut blocks, node);
                 }
                 for extra in extras {
@@ -1217,11 +1221,17 @@ fn parse_run(
         } else if child.has_tag_name((W_NS, "tab")) {
             buffer.push('\t');
         } else if child.has_tag_name((W_NS, "br")) || child.has_tag_name((W_NS, "cr")) {
+            let page_break = child.attribute((W_NS, "type")) == Some("page");
             if !buffer.is_empty() {
                 nodes.push(text_value(&buffer, &marks));
                 buffer.clear();
             }
-            nodes.push(json!({ "type": "hardBreak" }));
+            if page_break {
+                // 分页符用 \u{000C} 记在文本里：编辑器里不可见，导出时还原成 <w:br w:type="page"/>。
+                buffer.push('\u{000C}');
+            } else {
+                nodes.push(json!({ "type": "hardBreak" }));
+            }
         } else if child.has_tag_name((W_NS, "footnoteReference")) || child.has_tag_name((W_NS, "endnoteReference")) {
             if !buffer.is_empty() {
                 nodes.push(text_value(&buffer, &marks));
@@ -1371,6 +1381,36 @@ fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap
         .map(|value| value.trim())
         .filter(|value| *value == "left" || *value == "right")
         .unwrap_or("center");
+    // 原稿的位置偏移：保留「相对谁 + 多少 EMU」，导出时按原值写回，避免浮动图被重新居中。
+    let pick_position = |tag: &str| -> (String, Option<f64>) {
+        let node = node.descendants().find(|child| child.has_tag_name((WP_NS, tag)));
+        let relative = node
+            .as_ref()
+            .and_then(|value| value.attribute("relativeFrom"))
+            .unwrap_or(if tag == "positionH" { "column" } else { "paragraph" })
+            .to_string();
+        let offset = node
+            .and_then(|value| value.descendants().find(|child| child.has_tag_name((WP_NS, "posOffset"))))
+            .and_then(|value| value.text())
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .map(|emu| (emu / 9525.0 * 10.0).round() / 10.0);
+        (relative, offset)
+    };
+    let (pos_h, offset_x) = pick_position("positionH");
+    let (pos_v, offset_y) = pick_position("positionV");
+    // 文字与图片的间距（EMU）也要原样保留：topAndBottom 的 9pt 上下间距会让整页多出一段空白。
+    let anchor_node = node
+        .descendants()
+        .find(|child| child.has_tag_name((WP_NS, "anchor")));
+    let pick_dist = |name: &str| -> f64 {
+        anchor_node
+            .as_ref()
+            .and_then(|anchor| anchor.attribute(name))
+            .and_then(|value| value.parse::<f64>().ok())
+            .map(|emu| (emu / 9525.0 * 10.0).round() / 10.0)
+            .unwrap_or(0.0)
+    };
+    let (dist_t, dist_b, dist_l, dist_r) = (pick_dist("distT"), pick_dist("distB"), pick_dist("distL"), pick_dist("distR"));
     let border_width = node
         .descendants()
         .find(|child| child.has_tag_name((A_NS, "ln")))
@@ -1463,26 +1503,42 @@ fn parse_image(node: Node, rels: &HashMap<String, Relationship>, media: &HashMap
     let doc_pr = node.descendants().find(|child| child.has_tag_name((WP_NS, "docPr")));
     let alt = doc_pr.and_then(|child| child.attribute("descr")).unwrap_or("").to_string();
     let title = doc_pr.and_then(|child| child.attribute("title")).unwrap_or("").to_string();
-    Some(json!({
-        "type": "image",
-        "attrs": {
-            "src": format!("data:{mime};base64,{encoded}"),
-            "alt": alt,
-            "title": title,
-            "width": width,
-            "height": height,
-            "wrap": wrap,
-            "align": align,
-            "borderWidth": border_width,
-            "borderColor": border_color,
-            "borderStyle": border_style,
-            "radius": radius,
-            "angle": angle,
-            "shadow": shadow,
-            "shadowColor": shadow_color,
-            "opacity": opacity
+    let mut attrs = json!({
+        "src": format!("data:{mime};base64,{encoded}"),
+        "alt": alt,
+        "title": title,
+        "width": width,
+        "height": height,
+        "wrap": wrap,
+        "align": align,
+        "borderWidth": border_width,
+        "borderColor": border_color,
+        "borderStyle": border_style,
+        "radius": radius,
+        "angle": angle,
+        "shadow": shadow,
+        "shadowColor": shadow_color,
+        "opacity": opacity
+    });
+    if let Some(map) = attrs.as_object_mut() {
+        if wrap != "inline" {
+            map.insert("posH".into(), Value::String(pos_h));
+            map.insert("posV".into(), Value::String(pos_v));
         }
-    }))
+        if let Some(value) = offset_x {
+            map.insert("offsetX".into(), json!(value));
+        }
+        if let Some(value) = offset_y {
+            map.insert("offsetY".into(), json!(value));
+        }
+        if wrap != "inline" {
+            map.insert("distT".into(), json!(dist_t));
+            map.insert("distB".into(), json!(dist_b));
+            map.insert("distL".into(), json!(dist_l));
+            map.insert("distR".into(), json!(dist_r));
+        }
+    }
+    Some(json!({ "type": "image", "attrs": attrs }))
 }
 
 fn heading_level(paragraph: Node) -> Option<u8> {
@@ -1632,7 +1688,13 @@ fn parse_paragraph(
         let ratio = (ratio * 100.0).round() / 100.0;
         if (0.5..=4.0).contains(&ratio) {
             attrs.insert("lineHeight".into(), json!(ratio));
-            let mut px_height = (ratio * font_pt * 96.0 / 72.0 * 10.0).round() / 10.0;
+            // 记录原稿是「倍数行距」还是「固定值」：倍数行距回写时必须仍是 auto，
+            // 否则 1.6 倍会被压成按 10.5pt 折算的固定值，整篇少排好几页。
+            attrs.insert("lineRule".into(), json!(rule));
+            // Word 的「1.6 倍行距」是相对单倍行高（含字体自身行高，约 1.2em），
+            // 不是 CSS 的 1.6em；按 1.6em 渲染会让整篇密排、页数偏少。
+            let line_em = if rule == "auto" { ratio * 1.2 } else { ratio };
+            let mut px_height = (line_em * font_pt * 96.0 / 72.0 * 10.0).round() / 10.0;
             // 文档网格：行距不是「固定值」时，这一行占几个格就顶几格高。
             // Word 的固定行距（lineRule=exact）优先级高于文档网格，不再吸附到网格，
             // 否则 15pt 固定行距会被拉到 15.6pt 网格高度，每页少排两行。
@@ -1665,9 +1727,15 @@ fn parse_paragraph(
     if let Some(level) = heading {
         attrs.insert("level".into(), json!(level));
         attrs.insert("textAlign".into(), json!(para.align));
+        if para.page_break {
+            attrs.insert("pageBreakBefore".into(), json!(true));
+        }
         return Some(json!({ "type": "heading", "attrs": attrs, "content": content }));
     }
     attrs.insert("textAlign".into(), json!(para.align));
+    if para.page_break {
+        attrs.insert("pageBreakBefore".into(), json!(true));
+    }
     if let Some(ps) = pstyle {
         if ps != "Normal" {
             attrs.insert("styleId".into(), json!(ps));
@@ -2589,9 +2657,30 @@ fn section_xml(page: &Value, has_rels: bool) -> String {
 }
 
 fn render_blocks(nodes: &[Value], ctx: &mut Ctx) {
+    let mut prev_kind = String::new();
     for node in nodes {
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("paragraph").to_string();
+        // 编辑器里图片是块级节点，导入时原本“文字段落 + 浮动图”会被拆成两段。
+        // 导出时把浮动图的行内 run 塞回上一段，锚点段落与原件一致，也不会多出一段空行。
+        if kind == "image" {
+            let floating = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("wrap"))
+                .and_then(Value::as_str)
+                .map(|wrap| wrap != "inline")
+                .unwrap_or(false);
+            if floating && (prev_kind == "paragraph" || prev_kind == "heading") && ctx.body.ends_with("</w:p>") {
+                let run = render_image(node, ctx);
+                if !run.is_empty() {
+                    let pos = ctx.body.len() - "</w:p>".len();
+                    ctx.body.insert_str(pos, &run);
+                    continue;
+                }
+            }
+        }
         let out = render_block(node, ctx, None, 0);
         ctx.body.push_str(&out);
+        prev_kind = kind;
     }
 }
 
@@ -2748,12 +2837,18 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
     let before_px = attrs.get("spaceBefore").and_then(Value::as_f64);
     let after_px = attrs.get("spaceAfter").and_then(Value::as_f64);
     let line_px = attrs.get("lineHeightPx").and_then(Value::as_f64).filter(|value| *value > 0.0);
+    let line_rule = attrs.get("lineRule").and_then(Value::as_str).unwrap_or("exact");
     let mut spacing = Vec::new();
     if before_px.is_some() || after_px.is_some() {
         spacing.push(format!("w:before=\"{}\"", (before_px.unwrap_or(0.0) * 15.0).round() as i64));
         spacing.push(format!("w:after=\"{}\"", (after_px.unwrap_or(0.0) * 15.0).round() as i64));
     }
-    if let Some(px) = line_px {
+    if line_rule == "auto" {
+        // 原稿是倍数行距：按倍数写回 auto，Word 会按当前字号自己算行高。
+        if let Some(level) = attrs.get("lineHeight").and_then(Value::as_f64).filter(|value| *value > 0.0) {
+            spacing.push(format!("w:line=\"{}\" w:lineRule=\"auto\"", (level * 240.0).round() as i64));
+        }
+    } else if let Some(px) = line_px {
         // 导入时按 Word 的“固定行距”折算成 px，回写时还原成 exact + twips，保证 Word 重新排版一致。
         spacing.push(format!("w:line=\"{}\" w:lineRule=\"exact\"", (px * 15.0).round() as i64));
     } else if let Some(level) = attrs.get("lineHeight").and_then(Value::as_f64) {
@@ -2792,6 +2887,9 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
         ));
     }
     let para_mark_rev = paragraph_mark_revision(attrs);
+    if attrs.get("pageBreakBefore").and_then(Value::as_bool).unwrap_or(false) {
+        props.push_str("<w:pageBreakBefore/>");
+    }
     if let Some(mark_xml) = para_mark_rev {
         props.push_str(&format!("<w:rPr>{mark_xml}</w:rPr>"));
     }
@@ -2801,11 +2899,19 @@ fn render_paragraph(node: &Value, ctx: &mut Ctx, style: Option<&str>, prefix: Op
     let ppr = if props.is_empty() { String::new() } else { format!("<w:pPr>{props}</w:pPr>") };
     let prefix_run = prefix.map(run_text).unwrap_or_default();
     let content = node.get("content").and_then(Value::as_array).map(|items| items.as_slice()).unwrap_or(&[]);
-    // 整段只有一张图时按行内图导出：保证 Word 里的阅读顺序与编辑器中一致，图片不会压到上一段。
+    // 整段只有一张图时：嵌入型按行内导出；浮动型（上下型 / 环绕 / 衬底 / 浮顶）保留原 wrap 与偏移。
     if prefix_run.is_empty() && content.len() == 1 && content[0].get("type").and_then(Value::as_str) == Some("image") {
         let mut image = content[0].clone();
-        if let Some(attrs) = image.get_mut("attrs").and_then(Value::as_object_mut) {
-            attrs.insert("wrap".into(), Value::String("inline".into()));
+        let wrap = image
+            .get("attrs")
+            .and_then(|attrs| attrs.get("wrap"))
+            .and_then(Value::as_str)
+            .unwrap_or("inline")
+            .to_string();
+        if wrap.is_empty() || wrap == "inline" {
+            if let Some(attrs) = image.get_mut("attrs").and_then(Value::as_object_mut) {
+                attrs.insert("wrap".into(), Value::String("inline".into()));
+            }
         }
         let drawing = render_image(&image, ctx);
         return format!("<w:p>{ppr}{drawing}</w:p>");
@@ -2890,7 +2996,7 @@ fn render_inline(nodes: &[Value], ctx: &mut Ctx) -> String {
             match revision {
                 Some(rev) => runs.push_str(&revision_runs(text, marks, rev, ctx)),
                 None if format_rev.is_some() => runs.push_str(&format_revision_run(text, marks, format_rev.unwrap(), ctx)),
-                None => runs.push_str(&run_with_marks(text, marks, ctx)),
+                None => runs.push_str(&text_runs_with_breaks(text, marks, ctx)),
             }
         } else if kind == "hardBreak" {
             runs.push_str("<w:r><w:br/></w:r>");
@@ -3024,6 +3130,19 @@ fn mark_props(marks: &[Value], ctx: &mut Ctx) -> String {
 
 fn rpr_for(props: &str) -> String {
     if props.is_empty() { String::new() } else { format!("<w:rPr>{props}</w:rPr>") }
+}
+
+fn text_runs_with_breaks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
+    let mut out = String::new();
+    for (index, segment) in text.split('\u{000C}').enumerate() {
+        if index > 0 {
+            out.push_str("<w:r><w:br w:type=\"page\"/></w:r>");
+        }
+        if !segment.is_empty() {
+            out.push_str(&run_with_marks(segment, marks, ctx));
+        }
+    }
+    out
 }
 
 fn run_with_marks(text: &str, marks: &[Value], ctx: &mut Ctx) -> String {
@@ -3186,6 +3305,32 @@ fn render_image(node: &Value, ctx: &mut Ctx) -> String {
     let id = ctx.next_image;
     let wrap = attrs.get("wrap").and_then(Value::as_str).unwrap_or("inline");
     let align = attrs.get("align").and_then(Value::as_str).unwrap_or("center");
+    let offset_x = attrs.get("offsetX").and_then(Value::as_f64);
+    let offset_y = attrs.get("offsetY").and_then(Value::as_f64);
+    let rel_h = attrs.get("posH").and_then(Value::as_str).unwrap_or("column");
+    let rel_v = attrs.get("posV").and_then(Value::as_str).unwrap_or("paragraph");
+    let emu = |name: &str, default: f64| -> i64 {
+        (attrs.get(name).and_then(Value::as_f64).unwrap_or(default) * 9525.0).round() as i64
+    };
+    let (dist_t, dist_b, dist_l, dist_r) = (emu("distT", 0.0), emu("distB", 0.0), emu("distL", 0.0), emu("distR", 0.0));
+    let position_h = |side: &str| -> String {
+        match offset_x {
+            Some(value) => format!(
+                "<wp:positionH relativeFrom=\"{rel_h}\"><wp:posOffset>{}</wp:posOffset></wp:positionH>",
+                (value * 9525.0).round() as i64
+            ),
+            None => format!("<wp:positionH relativeFrom=\"{rel_h}\"><wp:align>{side}</wp:align></wp:positionH>"),
+        }
+    };
+    let position_v = || -> String {
+        match offset_y {
+            Some(value) => format!(
+                "<wp:positionV relativeFrom=\"{rel_v}\"><wp:posOffset>{}</wp:posOffset></wp:positionV>",
+                (value * 9525.0).round() as i64
+            ),
+            None => format!("<wp:positionV relativeFrom=\"{rel_v}\"><wp:posOffset>0</wp:posOffset></wp:positionV>"),
+        }
+    };
     let border_width = attrs.get("borderWidth").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 24.0);
     let border_raw = attrs
         .get("borderColor")
@@ -3268,18 +3413,24 @@ fn render_image(node: &Value, ctx: &mut Ctx) -> String {
     );
     let drawing = if wrap == "square" && align != "center" {
         let side = if align == "right" { "right" } else { "left" };
+        let ph = position_h(side);
+        let pv = position_v();
         format!(
-            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>{side}</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapSquare wrapText=\"bothSides\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
+            "<wp:anchor distT=\"{dist_t}\" distB=\"{dist_b}\" distL=\"{dist_l}\" distR=\"{dist_r}\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>{ph}{pv}<wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapSquare wrapText=\"bothSides\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
         )
     } else if wrap == "behind" || wrap == "front" {
         let behind = if wrap == "behind" { 1 } else { 0 };
         let layer = if wrap == "behind" { id } else { 500_000 + id };
+        let ph = position_h(align);
+        let pv = position_v();
         format!(
-            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{layer}\" behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>{align}</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
+            "<wp:anchor distT=\"{dist_t}\" distB=\"{dist_b}\" distL=\"{dist_l}\" distR=\"{dist_r}\" simplePos=\"0\" relativeHeight=\"{layer}\" behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>{ph}{pv}<wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
         )
     } else if wrap == "topAndBottom" {
+        let ph = position_h("center");
+        let pv = position_v();
         format!(
-            "<wp:anchor distT=\"114300\" distB=\"114300\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"column\"><wp:align>center</wp:align></wp:positionH><wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapTopAndBottom/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
+            "<wp:anchor distT=\"{dist_t}\" distB=\"{dist_b}\" distL=\"{dist_l}\" distR=\"{dist_r}\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>{ph}{pv}<wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapTopAndBottom/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\" title=\"{title}\"/>{graphic}</wp:anchor>"
         )
     } else {
         format!(
@@ -3588,7 +3739,21 @@ fn app_xml() -> String {
 }
 
 fn esc(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        // XML 1.0 不允许 0x00-0x1F 里的控制字符（换行/制表除外），否则 Word 会判文件损坏。
+        if (ch as u32) < 0x20 && ch != '\t' && ch != '\n' && ch != '\r' {
+            continue;
+        }
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

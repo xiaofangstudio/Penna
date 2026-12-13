@@ -48,6 +48,38 @@ export const DocImage = Image.extend({
         parseHTML: (element) => element.getAttribute("data-wrap") || "inline",
         renderHTML: (attributes) => ({ "data-wrap": attributes.wrap || "inline" }),
       },
+      posH: {
+        default: "column",
+        parseHTML: (element) => element.getAttribute("data-pos-h") || "column",
+        renderHTML: (attributes) => ({ "data-pos-h": attributes.posH || "column" }),
+      },
+      posV: {
+        default: "paragraph",
+        parseHTML: (element) => element.getAttribute("data-pos-v") || "paragraph",
+        renderHTML: (attributes) => ({ "data-pos-v": attributes.posV || "paragraph" }),
+      },
+      offsetX: {
+        default: null,
+        parseHTML: (element) => {
+          const value = element.getAttribute("data-offset-x");
+          return value === null ? null : Number(value);
+        },
+        renderHTML: (attributes) =>
+          attributes.offsetX === null || attributes.offsetX === undefined
+            ? {}
+            : { "data-offset-x": attributes.offsetX },
+      },
+      offsetY: {
+        default: null,
+        parseHTML: (element) => {
+          const value = element.getAttribute("data-offset-y");
+          return value === null ? null : Number(value);
+        },
+        renderHTML: (attributes) =>
+          attributes.offsetY === null || attributes.offsetY === undefined
+            ? {}
+            : { "data-offset-y": attributes.offsetY },
+      },
       borderColor: {
         default: DEFAULT_BORDER_COLOR,
         parseHTML: (element) => imageColor(element.getAttribute("data-border-color")),
