@@ -23,6 +23,10 @@ export type PageSettings = {
   headerDistanceMm?: number;
   /** 页脚距页边距离（mm，对应 docx 的 w:footer） */
   footerDistanceMm?: number;
+  /** 分栏数（对应 docx 的 w:cols/@w:num），1 为不分栏 */
+  columns?: number;
+  /** 分栏间距（mm，对应 docx 的 w:cols/@w:space 或 w:col/@w:space） */
+  columnGapMm?: number;
   headerFont?: string;
   headerSize?: number;
   headerBold?: boolean;
@@ -136,7 +140,32 @@ export type PageMetrics = {
   marginBottom: number;
   contentWidth: number;
   contentHeight: number;
+  /** 分栏数（1 = 单栏） */
+  columns: number;
+  /** 分栏间距（px） */
+  columnGap: number;
+  /** 单栏宽度（px） */
+  columnWidth: number;
 };
+
+/** 分栏数：1 表示普通单栏文档 */
+export function pageColumnCount(page: PageSettings) {
+  return Math.min(6, Math.max(1, Math.round(page.columns ?? 1)));
+}
+
+/** 分栏间距（mm）：缺省按 Word 常见的 12.7mm（0.5 英寸） */
+export function pageColumnGapMm(page: PageSettings) {
+  const gap = page.columnGapMm ?? 0;
+  return gap > 0 ? gap : 12.7;
+}
+
+/** 单栏宽度（mm），不分栏时就是正文宽度 */
+export function pageColumnWidthMm(page: PageSettings) {
+  const count = pageColumnCount(page);
+  const contentWidth = page.widthMm - page.marginLeftMm - page.marginRightMm;
+  if (count <= 1) return contentWidth;
+  return Math.max(10, (contentWidth - pageColumnGapMm(page) * (count - 1)) / count);
+}
 
 export function pageMetrics(page: PageSettings) {
   const pageWidth = Math.round(page.widthMm * MM_TO_PX);
@@ -144,14 +173,21 @@ export function pageMetrics(page: PageSettings) {
   const marginX = Math.round(page.marginLeftMm * MM_TO_PX);
   const marginY = Math.round(page.marginTopMm * MM_TO_PX);
   const marginBottom = Math.round(page.marginBottomMm * MM_TO_PX);
+  const contentWidth = pageWidth - marginX * 2;
+  const columns = pageColumnCount(page);
+  const columnGap = pageColumnGapMm(page) * MM_TO_PX;
+  const columnWidth = columns > 1 ? Math.max(60, (contentWidth - columnGap * (columns - 1)) / columns) : contentWidth;
   return {
     pageWidth,
     pageHeight,
     marginX,
     marginY,
     marginBottom,
-    contentWidth: pageWidth - marginX * 2,
+    contentWidth,
     contentHeight: pageHeight - marginY - marginBottom,
+    columns,
+    columnGap,
+    columnWidth,
   };
 }
 

@@ -1,4 +1,5 @@
 import type { PageSettings } from "../lib/model";
+import { pageColumnCount, pageColumnGapMm, pageColumnWidthMm } from "../lib/model";
 
 export type PageHtmlInput = {
   root: HTMLElement;
@@ -30,11 +31,11 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .page { position: relative; width: var(--page-w); height: var(--page-h); margin: 0 auto 22px; background: #fff; overflow: hidden; break-after: page; page-break-after: always; }
 .page:last-child { break-after: auto; page-break-after: auto; }
 .page-header, .page-footer { position: absolute; left: var(--ml); right: var(--mr); height: 5mm; display: flex; align-items: center; color: #8f97a8; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8pt; }
-.page-header { top: var(--header-top); justify-content: space-between; gap: 6mm; border-bottom: .35pt solid #e3e7f0; }
+.page-header { top: var(--header-top); justify-content: space-between; gap: 6mm; }
 /* 页眉正文不许折行：原稿 Word 里就是一行，折了说明我们给的宽度比 Word 窄 */
 .page-header > span:first-child { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .page-header > span:last-child { flex: 0 0 auto; letter-spacing: .05em; }
-.page-footer { top: var(--footer-top); justify-content: var(--footer-justify); border-top: .35pt solid #e3e7f0; }
+.page-footer { top: var(--footer-top); justify-content: var(--footer-justify); }
 .page-content { position: absolute; top: var(--ct, var(--mt)); left: var(--ml); width: calc(var(--page-w) - var(--ml) - var(--mr)); height: calc(var(--page-h) - var(--ct, var(--mt)) - var(--mb)); overflow: hidden; }
 .penna-prose { color: #222733; font-size: 10.5pt; line-height: 1.78; word-break: break-word; white-space: break-spaces; }
 .penna-prose > * { margin-top: 0; }
@@ -48,6 +49,34 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose h6 { font-size: 11pt; line-height: 1.45; margin: .45em 0 .2em; font-weight: 700; }
 .penna-prose ul, .penna-prose ol { margin: .25em 0 .6em; padding-left: 1.5em; }
 .penna-prose li { margin: .12em 0; }
+.penna-prose ul[data-list-char="◦"] { list-style-type: "◦  "; }
+.penna-prose ul[data-list-char="▪"] { list-style-type: "▪  "; }
+.penna-prose ul[data-list-char="✓"] { list-style-type: "✓  "; }
+.penna-prose ul[data-list-char="—"] { list-style-type: "—  "; }
+.penna-prose ol[data-num-format="lower-alpha"] { list-style-type: lower-alpha; }
+.penna-prose ol[data-num-format="upper-alpha"] { list-style-type: upper-alpha; }
+.penna-prose ol[data-num-format="lower-roman"] { list-style-type: lower-roman; }
+.penna-prose ol[data-num-format="upper-roman"] { list-style-type: upper-roman; }
+.penna-prose ol[data-num-format="cjk"], .penna-prose ol[data-num-format="cjk-ideographic"] { list-style-type: cjk-ideographic; }
+.penna-prose ol[data-num-format="cjk-decimal"] { list-style-type: cjk-decimal; }
+@counter-style penna-dec-dunhao { system: extends decimal; suffix: "、"; }
+@counter-style penna-cjk-dunhao { system: extends cjk-decimal; suffix: "、"; }
+@counter-style penna-cjkide-dunhao { system: extends cjk-ideographic; suffix: "、"; }
+@counter-style penna-dec-full { system: extends decimal; suffix: "．"; }
+@counter-style penna-dec-dot { system: extends decimal; suffix: ". "; }
+@counter-style penna-dec-paren { system: extends decimal; prefix: "（"; suffix: "）"; }
+@counter-style penna-cjk-paren { system: extends cjk-decimal; prefix: "（"; suffix: "）"; }
+@counter-style penna-alpha-dunhao { system: extends lower-alpha; suffix: "、"; }
+@counter-style penna-alpha-paren { system: extends lower-alpha; prefix: "（"; suffix: "）"; }
+.penna-prose ol[data-list-suffix="、"]:not([data-num-format="cjk-decimal"]):not([data-num-format="cjk"]):not([data-num-format="cjk-ideographic"]):not([data-num-format="lower-alpha"]) { list-style-type: penna-dec-dunhao; }
+.penna-prose ol[data-num-format="cjk-decimal"][data-list-suffix="、"] { list-style-type: penna-cjk-dunhao; }
+.penna-prose ol[data-num-format="cjk"][data-list-suffix="、"], .penna-prose ol[data-num-format="cjk-ideographic"][data-list-suffix="、"] { list-style-type: penna-cjkide-dunhao; }
+.penna-prose ol[data-num-format="lower-alpha"][data-list-suffix="、"] { list-style-type: penna-alpha-dunhao; }
+.penna-prose ol[data-list-suffix="．"] { list-style-type: penna-dec-full; }
+.penna-prose ol[data-list-suffix="."] { list-style-type: penna-dec-dot; }
+.penna-prose ol[data-num-format="cjk-decimal"][data-list-suffix="）"] { list-style-type: penna-cjk-paren; }
+.penna-prose ol[data-num-format="lower-alpha"][data-list-suffix="）"] { list-style-type: penna-alpha-paren; }
+.penna-prose ol[data-list-suffix="）"]:not([data-num-format="cjk-decimal"]):not([data-num-format="lower-alpha"]) { list-style-type: penna-dec-paren; }
 .penna-prose blockquote { margin: .5em 0; padding: .2em 0 .2em 1em; border-left: 2pt solid #cbd2e0; color: #5c6578; }
 .penna-prose pre { margin: .5em 0; padding: .6em .8em; background: #f5f7fb; border: .35pt solid #e3e7f0; white-space: pre-wrap; font-family: "Cascadia Code", Consolas, monospace; font-size: 9.5pt; line-height: 1.6; }
 .penna-prose code { padding: 0 .15em; background: #f5f7fb; font-family: "Cascadia Code", Consolas, monospace; font-size: .92em; }
@@ -78,6 +107,10 @@ body { background: #eef1f6; color: #222733; font-family: "Songti SC", "STSong", 
 .penna-prose .doc-caption { display: flex; gap: 6pt; justify-content: center; margin: 4pt 0 10pt; color: #5c6578; font-size: 9.5pt; text-align: center; text-indent: 0; }
 .penna-prose .doc-caption-prefix { font-weight: 700; color: #222733; }
 .penna-prose .doc-cross-ref { color: #2f6fdd; }
+/* 多栏（docx w:cols）：块整块换栏，和导出版式测量（break-inside: avoid）保持一致 */
+.penna-prose.penna-cols { column-count: var(--cols); column-gap: var(--colgap); column-fill: auto; height: 100%; }
+.penna-prose.penna-cols > * { break-inside: avoid; page-break-inside: avoid; }
+.page.measure-page .measure-content .penna-prose.penna-measure-cols { width: var(--colw); }
 @page { size: var(--page-size); margin: 0; }
 /* 量版页：不限高、不裁切，仅供导出前测量每个块的真实高度 */
 .page.measure-page { height: auto; overflow: visible; }
@@ -131,20 +164,29 @@ export function buildPageHtml({ root, page, pages, blockPages, title, measure }:
     groups[measure ? 0 : pageOf(index) - 1].nodes.push(clone.outerHTML);
   });
 
+  const cols = pageColumnCount(page);
+  const colGap = pageColumnGapMm(page);
+  const colWidth = pageColumnWidthMm(page);
+
   const pageMarkup = groups
     .map((group, index) => {
-      const header = escapeHtml(page.header || title || " ");
+      // 原稿没有页眉时留空：Word 里没页眉就是一整块空白，塞标题会改变版面高度
+      const headerRaw = page.headerFirst && index === 0
+        ? page.firstHeader || page.header || ""
+        : page.evenOdd && index % 2 === 1
+          ? page.evenHeader || page.header || ""
+          : page.header || "";
+      const header = escapeHtml(headerRaw || " ");
       const footer = escapeHtml(footerText(page, index, groups.length));
+      const multi = cols > 1;
       if (measure) {
         return `<section class="page measure-page">
-  <div class="page-content measure-content"><div class="penna-prose">${group.nodes.join("")}</div></div>
+  <div class="page-content measure-content"><div class="penna-prose${multi ? " penna-measure-cols" : ""}">${group.nodes.join("")}</div></div>
 </section>`;
       }
-      // 原稿有自己的页眉时不要塞品牌名，Word 里页眉就一行，多一个 PENNA 会把页眉挤到折行/截断
-      const brand = page.header ? "" : "<span>PENNA</span>";
       return `<section class="page">
-  <div class="page-header"><span>${header}</span>${brand}</div>
-  <div class="page-content"><div class="penna-prose">${group.nodes.join("")}</div></div>
+  ${headerRaw ? `<div class="page-header"><span>${header}</span></div>` : ""}
+  <div class="page-content"><div class="penna-prose${multi ? " penna-cols" : ""}">${group.nodes.join("")}</div></div>
   ${footer === "" ? "" : `<div class="page-footer"><span>${footer}</span></div>`}
 </section>`;
     })
@@ -165,7 +207,7 @@ export function buildPageHtml({ root, page, pages, blockPages, title, measure }:
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title || "Penna 文档")}</title>
-<style>:root { --page-w: ${page.widthMm}mm; --page-h: ${page.heightMm}mm; --page-size: ${page.widthMm}mm ${page.heightMm}mm; --mt: ${page.marginTopMm}mm; --mb: ${page.marginBottomMm}mm; --ml: ${page.marginLeftMm}mm; --mr: ${page.marginRightMm}mm; --header-top: ${headerTop}mm; --footer-top: ${footerTop}mm; --ct: ${contentTop}mm; --footer-justify: ${footerAlign(page)}; }
+<style>:root { --page-w: ${page.widthMm}mm; --page-h: ${page.heightMm}mm; --page-size: ${page.widthMm}mm ${page.heightMm}mm; --mt: ${page.marginTopMm}mm; --mb: ${page.marginBottomMm}mm; --ml: ${page.marginLeftMm}mm; --mr: ${page.marginRightMm}mm; --header-top: ${headerTop}mm; --footer-top: ${footerTop}mm; --ct: ${contentTop}mm; --footer-justify: ${footerAlign(page)}; --cols: ${cols}; --colgap: ${colGap}mm; --colw: ${colWidth}mm; }
 ${documentCss}</style>
 </head>
 <body>

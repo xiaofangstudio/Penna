@@ -244,6 +244,12 @@ export const DocStyled = Extension.create({
             parseHTML: (element: HTMLElement) => element.getAttribute("data-num-format") ?? "decimal",
             renderHTML: (attributes: StyleAttrs) => ({ "data-num-format": String(attributes.numFormat ?? "decimal") }),
           },
+          listSuffix: {
+            default: "",
+            parseHTML: (element: HTMLElement) => element.getAttribute("data-list-suffix") ?? "",
+            renderHTML: (attributes: StyleAttrs) =>
+              attributes.listSuffix ? { "data-list-suffix": String(attributes.listSuffix) } : {},
+          },
         },
       },
     ];

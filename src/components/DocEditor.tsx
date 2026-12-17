@@ -218,6 +218,15 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const tocSyncRef = useRef(0);
   const noticeTimer = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  // 分栏文档（docx w:cols）：编辑器流是单栏的，屏上默认用「原样版式」iframe 显示真实分栏效果
+  const multiColumn = Math.max(1, Math.round(page.columns ?? 1)) > 1;
+  const previewFrameRef = useRef<HTMLIFrameElement>(null);
+  const [previewHtml, setPreviewHtml] = useState("");
+  const [layoutPreview, setLayoutPreview] = useState(true);
+  useEffect(() => {
+    setLayoutPreview(true);
+    setPreviewHtml("");
+  }, [props.title]);
 
   const selectionCharsOf = (current: any) => {
     try {
@@ -484,7 +493,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     const run = ++tocSyncRef.current;
     window.setTimeout(() => {
       if (run !== tocSyncRef.current || !editor || editor.isDestroyed) return;
-      const result = paginate(editor, metrics);
+      const result = paginate(editor, page, props.title);
       setPages(result.pages);
       const info = currentToc();
       if (!info.count) return;
@@ -498,7 +507,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
 
   const handleToc = () => {
     if (!editor) return;
-    const result = paginate(editor, metrics);
+    const result = paginate(editor, page, props.title);
     const info = currentToc();
     const items = makeTocItems(result.blockPages, result.pages);
     if (items.length === 0) {
@@ -611,11 +620,50 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       props.onChange();
       setTick((value) => value + 1);
       requestAnimationFrame(() => {
-        if (editor) setPages(paginate(editor, metrics).pages);
+        if (editor) setPages(paginate(editor, page, props.title).pages);
       });
     }
     return result;
   };
+
+  // 分栏文档原样版式预览：内容/页面设置变化后重新排版生成 iframe 内容
+  useEffect(() => {
+    if (!multiColumn || !layoutPreview || !editor) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void buildExportHtml({ root: editor.view.dom, page, title: props.title })
+        .then((html) => {
+          if (!cancelled) setPreviewHtml(html);
+        })
+        .catch(() => {
+          if (!cancelled) setLayoutPreview(false);
+        });
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [editor, layoutPreview, multiColumn, page, words, chars, tick]);
+
+  useEffect(() => {
+    if (!multiColumn || !layoutPreview || !previewHtml) return;
+    const frame = previewFrameRef.current;
+    const doc = frame?.contentDocument;
+    if (!frame || !doc) return;
+    doc.open();
+    doc.write(previewHtml);
+    doc.close();
+    const fit = () => {
+      try {
+        frame.style.height = `${doc.documentElement.scrollHeight}px`;
+      } catch {
+        /* iframe 已卸载 */
+      }
+    };
+    fit();
+    const timer = window.setTimeout(fit, 280);
+    return () => window.clearTimeout(timer);
+  }, [layoutPreview, multiColumn, previewHtml]);
 
   useImperativeHandle(ref, () => ({
     getJSON: () => (editor ? editor.getJSON() : initialDocument),
@@ -630,14 +678,14 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
       }));
       editor.commands.setContent({ type: "doc", content });
       requestAnimationFrame(() => {
-        setPages(paginate(editor, metrics).pages);
+        setPages(paginate(editor, page, props.title).pages);
       });
     },
     setDocument: (json: JSONContent) => {
       if (!editor) return;
       editor.commands.setContent(json);
       requestAnimationFrame(() => {
-        setPages(paginate(editor, metrics).pages);
+        setPages(paginate(editor, page, props.title).pages);
       });
     },
     selectParagraph: (index: number) => {
@@ -715,7 +763,7 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     selectionText,
     getPageHtml: async () => {
       if (!editor) return "";
-      const result = paginate(editor, metrics);
+      const result = paginate(editor, page, props.title);
       return buildExportHtml({ root: editor.view.dom, page, title: props.title, fallback: result });
     },
     addFootnote: (text: string) => withReferenceChange(() => (editor ? addFootnote(editor, text) : false)),
@@ -775,11 +823,11 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
     if (!editor || editor.isDestroyed) return;
     cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
-      const result = paginate(editor, metrics);
+      const result = paginate(editor, page, props.title);
       setPages(result.pages);
       resolveActive();
     });
-  }, [editor, metrics]);
+  }, [editor, page, props.title]);
 
   useEffect(() => {
     if (!editor) return;
@@ -1050,9 +1098,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
   const footerAlign = page.pageNumberAlign === "left" ? "flex-start" : page.pageNumberAlign === "right" ? "flex-end" : "center";
   const outlineItems = collectOutline();
   const headerForPage = (index: number) => {
-    if (page.headerFirst && index === 0) return page.firstHeader || page.header || title;
-    if (page.evenOdd && index % 2 === 1) return page.evenHeader || page.header || title;
-    return page.header || title;
+    if (page.headerFirst && index === 0) return page.firstHeader || page.header || "";
+    if (page.evenOdd && index % 2 === 1) return page.evenHeader || page.header || "";
+    return page.header || "";
   };
   const applyPaperSize = (name: string) => {
     const preset = PAPER_PRESETS.find((item) => item.name === name);
@@ -1716,6 +1764,9 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
               </RibbonGroup>
               <RibbonGroup label="显示">
                 <RibbonChoice label="导航窗格" active={outlineOpen} onClick={() => setOutlineOpen((open) => !open)} />
+                {multiColumn ? (
+                  <RibbonChoice label={layoutPreview ? "编辑视图" : "原样版式"} active={layoutPreview} onClick={() => setLayoutPreview((open) => !open)} />
+                ) : null}
                 <RibbonButton icon={<Icon name="pen" />} label="标尺" onClick={() => props.onPageChange({ ...page, showRuler: !page.showRuler })} active={page.showRuler !== false} />
                 <RibbonButton icon={<Icon name="file" />} label="页码" onClick={() => props.onPageChange({ ...page, footerMode: page.footerMode === "none" ? "both" : "none", showPageNumber: page.footerMode !== "none" })} active={page.footerMode !== "none"} />
                 <RibbonButton icon={<Icon name={props.dark ? "sun" : "moon"} />} label={props.dark ? "浅色" : "深色"} onClick={props.onToggleTheme} active={props.dark} />
@@ -1764,11 +1815,23 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
         <OutlinePane items={outlineItems} active={activeOrdinal} onJump={jumpToHeading} onClose={() => setOutlineOpen(false)} />
       ) : null}
       <main className="paper-scroll" ref={scrollRef} onScroll={handleScroll}>
+        {multiColumn && layoutPreview ? (
+          <div className="columns-preview">
+            <div className="columns-preview-bar">
+              <span>原样分栏版式 · {Math.max(1, Math.round(page.columns ?? 1))} 栏 · 共 {pages} 页（与导出 PDF/HTML 一致）</span>
+              <button onClick={() => setLayoutPreview(false)}>切换到编辑视图</button>
+            </div>
+            <iframe ref={previewFrameRef} title="分栏版式预览" className="columns-preview-frame" style={{ width: metrics.pageWidth + 72 }} />
+          </div>
+        ) : null}
         <div
           className="paper-canvas"
           style={{
             width: metrics.pageWidth,
             height: canvasHeight,
+            ...(multiColumn && layoutPreview
+              ? { position: "absolute", left: -20000, top: 0, visibility: "hidden" as const, pointerEvents: "none" as const }
+              : {}),
             ["--page-w" as string]: `${metrics.pageWidth}px`,
             ["--page-h" as string]: `${metrics.pageHeight}px`,
             ["--page-margin-x" as string]: `${metrics.marginX}px`,
@@ -1830,18 +1893,19 @@ export const DocEditor = forwardRef<EditorHandle, Props>(function DocEditor(prop
                   ))}
                 </div>
               ) : null}
-              <div className="page-header" style={{ top: index * stride + headerTop, width: metrics.pageWidth }}>
-                <span
-                  style={{
-                    fontFamily: page.headerFont || undefined,
-                    fontSize: page.headerSize ? `${page.headerSize}pt` : undefined,
-                    fontWeight: page.headerBold ? 700 : undefined
-                  }}
-                >
-                  {headerForPage(index)}
-                </span>
-                {page.header ? null : <span className="page-header-mark">PENNA</span>}
-              </div>
+              {headerForPage(index) ? (
+                <div className="page-header" style={{ top: index * stride + headerTop, width: metrics.pageWidth }}>
+                  <span
+                    style={{
+                      fontFamily: page.headerFont || undefined,
+                      fontSize: page.headerSize ? `${page.headerSize}pt` : undefined,
+                      fontWeight: page.headerBold ? 700 : undefined
+                    }}
+                  >
+                    {headerForPage(index)}
+                  </span>
+                </div>
+              ) : null}
               {footerText(index) !== "" ? (
                 <div
                   className="page-footer"

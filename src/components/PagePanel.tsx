@@ -4,6 +4,7 @@ import {
   FOOTER_TEMPLATE,
   PAPER_PRESETS,
   pageMetrics,
+  pageColumnWidthMm,
   type FooterMode,
   type PageNumberAlign,
   type PageSettings,
@@ -43,6 +44,8 @@ export function PagePanel({ page, onApply, onClose }: Props) {
   const [pageNumberAlign, setPageNumberAlign] = useState<PageNumberAlign>(page.pageNumberAlign ?? "center");
   const [showPageNumber, setShowPageNumber] = useState(page.showPageNumber !== false);
   const [showRuler, setShowRuler] = useState(page.showRuler !== false);
+  const [columns, setColumns] = useState(Math.min(6, Math.max(1, Math.round(page.columns ?? 1))));
+  const [columnGap, setColumnGap] = useState(page.columnGapMm && page.columnGapMm > 0 ? page.columnGapMm : 12.7);
   const [error, setError] = useState("");
   const [customSize, setCustomSize] = useState(
     !PAPER_PRESETS.some(
@@ -108,6 +111,8 @@ export function PagePanel({ page, onApply, onClose }: Props) {
       pageNumberAlign,
       showPageNumber: footerMode !== "none",
       showRuler,
+      columns: Math.min(6, Math.max(1, Math.round(Number(columns) || 1))),
+      columnGapMm: Math.round(clamp(Number(columnGap) || 12.7, 2, 40) * 10) / 10,
     });
   };
 
@@ -152,6 +157,17 @@ export function PagePanel({ page, onApply, onClose }: Props) {
           <label>右 <input type="number" min={5} max={80} value={marginRight} onChange={(event) => setMarginRight(Number(event.target.value))} /></label>
         </div>
         <div className="content-readout">版心 {Math.max(0, Math.round(metrics.contentWidth))} × {Math.max(0, Math.round(metrics.contentHeight))} px</div>
+      </div>
+
+      <div className="page-panel-section">
+        <span className="page-panel-label">分栏</span>
+        <div className="margin-grid">
+          <label>栏数 <input type="number" min={1} max={6} step={1} value={columns} onChange={(event) => setColumns(Number(event.target.value))} /></label>
+          <label>栏间距 <input type="number" min={2} max={40} step={0.5} value={columnGap} disabled={columns <= 1} onChange={(event) => setColumnGap(Number(event.target.value))} /></label>
+        </div>
+        <div className="content-readout">
+          {columns > 1 ? `每栏约 ${pageColumnWidthMm({ ...page, widthMm, marginLeftMm: marginLeft, marginRightMm: marginRight, columns, columnGapMm: columnGap }).toFixed(1)} mm 宽` : "单栏排版"}
+        </div>
       </div>
 
       <div className="page-panel-section">
@@ -216,6 +232,8 @@ export function PagePanel({ page, onApply, onClose }: Props) {
           setEvenOdd(false);
           setEvenHeader("");
           setCustomSize(false);
+          setColumns(1);
+          setColumnGap(12.7);
           setError("");
         }}>A4 默认</button>
         <button onClick={onClose}>取消</button>

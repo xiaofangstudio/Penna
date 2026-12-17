@@ -1586,6 +1586,7 @@ button:focus-visible,
 /* ---------- paper ---------- */
 
 .paper-scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -1620,6 +1621,50 @@ button:focus-visible,
   position: relative;
   margin: 28px auto 64px;
 }
+
+/* 分栏文档的原样版式预览（iframe 内是导出用的同一套分页/分栏排版） */
+.columns-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: fit-content;
+  padding-bottom: 24px;
+}
+.columns-preview-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 16px;
+  font-size: 12px;
+  color: #4b5563;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid #e3e7f0;
+}
+.columns-preview-bar button {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: #2f6fdd;
+  background: #eef4ff;
+  border: 1px solid #c9dcff;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.columns-preview-bar button:hover { background: #e1ecff; }
+.columns-preview-frame {
+  display: block;
+  flex: 0 0 auto;
+  min-height: 400px;
+  margin: 0 auto;
+  border: 0;
+  background: transparent;
+}
+.dark .columns-preview-bar { color: #cbd5e1; background: rgba(30, 34, 44, 0.9); border-bottom-color: #2b3140; }
 
 .page-card {
   position: absolute;
@@ -1884,7 +1929,6 @@ button:focus-visible,
 
 .page-header {
   justify-content: space-between;
-  border-bottom: 1px solid rgba(227, 231, 240, 0.75);
 }
 
 .page-header span:first-child {
@@ -1902,7 +1946,6 @@ button:focus-visible,
 
 .page-footer {
   justify-content: center;
-  border-top: 1px solid rgba(227, 231, 240, 0.75);
 }
 
 .doc-flow {
@@ -3949,8 +3992,30 @@ button:focus-visible,
 .ProseMirror ul[data-list-char="—"] { list-style-type: "—  "; }
 .ProseMirror ul, .ProseMirror ol { padding-left: 26px; }
 .ProseMirror ol[data-num-format="lower-alpha"] { list-style-type: lower-alpha; }
+.ProseMirror ol[data-num-format="upper-alpha"] { list-style-type: upper-alpha; }
+.ProseMirror ol[data-num-format="lower-roman"] { list-style-type: lower-roman; }
 .ProseMirror ol[data-num-format="upper-roman"] { list-style-type: upper-roman; }
-.ProseMirror ol[data-num-format="cjk"] { list-style-type: cjk-ideographic; }
+.ProseMirror ol[data-num-format="cjk"], .ProseMirror ol[data-num-format="cjk-ideographic"] { list-style-type: cjk-ideographic; }
+.ProseMirror ol[data-num-format="cjk-decimal"] { list-style-type: cjk-decimal; }
+/* 编号后缀/括号按原稿 lvlText 还原（一、 / 1、 / 1． / （1） / 1.） */
+@counter-style penna-dec-dunhao { system: extends decimal; suffix: "、"; }
+@counter-style penna-cjk-dunhao { system: extends cjk-decimal; suffix: "、"; }
+@counter-style penna-cjkide-dunhao { system: extends cjk-ideographic; suffix: "、"; }
+@counter-style penna-dec-full { system: extends decimal; suffix: "．"; }
+@counter-style penna-dec-dot { system: extends decimal; suffix: ". "; }
+@counter-style penna-dec-paren { system: extends decimal; prefix: "（"; suffix: "）"; }
+@counter-style penna-cjk-paren { system: extends cjk-decimal; prefix: "（"; suffix: "）"; }
+@counter-style penna-alpha-dunhao { system: extends lower-alpha; suffix: "、"; }
+@counter-style penna-alpha-paren { system: extends lower-alpha; prefix: "（"; suffix: "）"; }
+.ProseMirror ol[data-list-suffix="、"]:not([data-num-format="cjk-decimal"]):not([data-num-format="cjk"]):not([data-num-format="cjk-ideographic"]):not([data-num-format="lower-alpha"]) { list-style-type: penna-dec-dunhao; }
+.ProseMirror ol[data-num-format="cjk-decimal"][data-list-suffix="、"] { list-style-type: penna-cjk-dunhao; }
+.ProseMirror ol[data-num-format="cjk"][data-list-suffix="、"], .ProseMirror ol[data-num-format="cjk-ideographic"][data-list-suffix="、"] { list-style-type: penna-cjkide-dunhao; }
+.ProseMirror ol[data-num-format="lower-alpha"][data-list-suffix="、"] { list-style-type: penna-alpha-dunhao; }
+.ProseMirror ol[data-list-suffix="．"] { list-style-type: penna-dec-full; }
+.ProseMirror ol[data-list-suffix="."] { list-style-type: penna-dec-dot; }
+.ProseMirror ol[data-num-format="cjk-decimal"][data-list-suffix="）"] { list-style-type: penna-cjk-paren; }
+.ProseMirror ol[data-num-format="lower-alpha"][data-list-suffix="）"] { list-style-type: penna-alpha-paren; }
+.ProseMirror ol[data-list-suffix="）"]:not([data-num-format="cjk-decimal"]):not([data-num-format="lower-alpha"]) { list-style-type: penna-dec-paren; }
 
 /* 功能区第二行：控件多时自动换行，避免右侧被裁 */
 .home-ribbon { flex-wrap: wrap; row-gap: 4px; }

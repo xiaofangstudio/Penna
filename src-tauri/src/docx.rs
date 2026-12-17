@@ -133,11 +133,12 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
     // 不还原这条规则，一页会比 Word 多塞两行，翻页位置全错。
     let grid_px = doc_grid_px(body);
     let mut blocks = Vec::new();
+    let mut list_counters: HashMap<(i32, u8), i64> = HashMap::new();
     let mut page_value = None;
     let mut warnings = scan_degradations(&document_xml);
     for child in body.children().filter(Node::is_element) {
         if child.has_tag_name((W_NS, "p")) {
-            if let Some(mut node) = parse_paragraph(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px) {
+            if let Some(mut node) = parse_paragraph(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px, &mut list_counters) {
                 let extras = detach_wide_images(&mut node);
                 // 空段落也是排版的一部分（段前距、占位、分页），必须保留，否则整篇会少排几页。
                 // 但「固定行距」的空段落常常只是 Word 留下的 15pt 占位，保留反而会多顶出一页，跳过。
@@ -154,13 +155,13 @@ pub fn import_docx(path: &str) -> Result<DocxImportPayload, String> {
             let boxes: Vec<Node> = child.descendants().filter(|node| node.has_tag_name((W_NS, "txbxContent"))).collect();
             for txbx in boxes {
                 for inner in txbx.children().filter(|node| node.has_tag_name((W_NS, "p"))) {
-                    if let Some(value) = parse_paragraph(inner, &styles, &rels, &media, &footnotes, &mut warnings, grid_px) {
+                    if let Some(value) = parse_paragraph(inner, &styles, &rels, &media, &footnotes, &mut warnings, grid_px, &mut list_counters) {
                         push_block(&mut blocks, value);
                     }
                 }
             }
         } else if child.has_tag_name((W_NS, "tbl")) {
-            blocks.push(parse_table(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px));
+            blocks.push(parse_table(child, &styles, &rels, &media, &footnotes, &mut warnings, grid_px, &mut list_counters));
         } else if child.has_tag_name((W_NS, "sectPr")) {
             page_value = Some(parse_page(child, &rels, &mut zip));
         }
@@ -726,6 +727,78 @@ struct NumLevel {
     fmt: String,
     text: String,
     start: i64,
+    suff: String,
+}
+
+/// 编号直接贴在正文前（w:suff="nothing"，如「8．下列…」「（1）…」）时，把 lvlText 里的 %1 换成实际数字。
+fn format_list_label(text: &str, fmt: &str, value: i64) -> String {
+    let rendered = match fmt {
+        "lowerLetter" => {
+            let mut s = String::new();
+            let mut n = value.max(1);
+            while n > 0 {
+                n -= 1;
+                s.insert(0, (b'a' + (n % 26) as u8) as char);
+                n /= 26;
+            }
+            s
+        }
+        "upperLetter" => format_list_label(text, "lowerLetter", value).to_uppercase(),
+        "lowerRoman" | "upperRoman" => {
+            let table = [
+                (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+                (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"),
+            ];
+            let mut n = value.max(1);
+            let mut s = String::new();
+            for (num, sym) in table {
+                while n >= num {
+                    s.push_str(sym);
+                    n -= num;
+                }
+            }
+            if fmt == "upperRoman" { s.to_uppercase() } else { s }
+        }
+        "chineseCounting" | "chineseCountingThousand" | "taiwaneseCounting" | "ideographDigital" | "japaneseCounting" => {
+            let digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+            let n = value.max(0) as usize;
+            if n < 10 {
+                digits[n].to_string()
+            } else if n < 20 {
+                format!("十{}", if n % 10 == 0 { String::new() } else { digits[n % 10].to_string() })
+            } else if n < 100 {
+                format!("{}{}{}", digits[n / 10], "十", if n % 10 == 0 { String::new() } else { digits[n % 10].to_string() })
+            } else {
+                n.to_string()
+            }
+        }
+        _ => value.to_string(),
+    };
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '%' {
+            let mut num = String::new();
+            while let Some(&next) = chars.peek() {
+                if next.is_ascii_digit() {
+                    num.push(next);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            if !num.is_empty() {
+                out.push_str(&rendered);
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        rendered
+    } else {
+        out
+    }
 }
 
 #[derive(Clone, Default)]
@@ -764,7 +837,13 @@ impl Numbering {
                         .and_then(val)
                         .and_then(|value| value.parse::<i64>().ok())
                         .unwrap_or(1);
-                    map.insert(ilvl, NumLevel { fmt, text, start });
+                    let suff = lvl
+                        .children()
+                        .find(|node| node.has_tag_name((W_NS, "suff")))
+                        .and_then(val)
+                        .unwrap_or("tab")
+                        .to_string();
+                    map.insert(ilvl, NumLevel { fmt, text, start, suff });
                 }
                 numbering.levels.insert(id.to_string(), map);
             }
@@ -1015,6 +1094,12 @@ impl StyleSheet {
                 .find(|node| node.has_tag_name((W_NS, "pPr")))
                 .map(parse_para_props)
                 .unwrap_or_default();
+            // 没有显式 pStyle 的段落按默认段落样式（Normal）排：它常把正文字号设成 10.5pt（sz=21），
+            // 漏掉会让整段变成 12pt 而折行、多出好几页。
+            if kind == "paragraph" && style.attribute((W_NS, "default")) == Some("1") {
+                sheet.default_run.overlay(&run);
+                sheet.default_para.overlay(&para);
+            }
             sheet.styles.insert(id.to_string(), StyleDef { based_on, run, para });
         }
         sheet
@@ -1605,6 +1690,22 @@ fn parse_section_break(paragraph: Node) -> Option<Value> {
     Some(sb)
 }
 
+/// 从 lvlText（如 "%1、" "（%1）" "%1．"）里取出 Word 实际渲染的编号后缀/括号样式。
+fn list_suffix(text: &str) -> &'static str {
+    let trimmed = text.trim();
+    if trimmed.ends_with('、') {
+        "、"
+    } else if trimmed.ends_with('．') {
+        "．"
+    } else if trimmed.ends_with('）') || trimmed.ends_with(')') {
+        "）"
+    } else if trimmed.ends_with('.') {
+        "."
+    } else {
+        ""
+    }
+}
+
 fn num_format_css(fmt: &str) -> &'static str {
     match fmt {
         "lowerLetter" => "lower-alpha",
@@ -1634,6 +1735,29 @@ fn doc_grid_px(body: Node) -> Option<f64> {
     Some((pitch * 96.0 / 1440.0 * 100.0).round() / 100.0)
 }
 
+fn max_content_font_pt(nodes: &[Value], current: f64) -> f64 {
+    let mut max = current;
+    for node in nodes {
+        if let Some(marks) = node.get("marks").and_then(Value::as_array) {
+            for mark in marks {
+                if mark.get("type").and_then(Value::as_str) == Some("textStyle") {
+                    if let Some(sz) = mark.pointer("/attrs/fontSize").and_then(Value::as_str) {
+                        if let Ok(v) = sz.trim_end_matches("pt").parse::<f64>() {
+                            if v > max {
+                                max = v;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(content) = node.get("content").and_then(Value::as_array) {
+            max = max_content_font_pt(content, max);
+        }
+    }
+    max
+}
+
 fn parse_paragraph(
     paragraph: Node,
     styles: &StyleSheet,
@@ -1642,6 +1766,7 @@ fn parse_paragraph(
     footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
     grid_px: Option<f64>,
+    counters: &mut HashMap<(i32, u8), i64>,
 ) -> Option<Value> {
     let (base_run, para) = styles.resolve_paragraph(paragraph);
     let content_base = base_run.clone();
@@ -1677,7 +1802,10 @@ fn parse_paragraph(
     if let Some(sect) = parse_section_break(paragraph) {
         attrs.insert("sectionBreak".into(), sect);
     }
-    let font_pt = base_run.size.map(|half| (half / 2.0) as f64).filter(|value| *value > 0.0).unwrap_or(10.5);
+    let base_pt = base_run.size.map(|half| (half / 2.0) as f64).filter(|value| *value > 0.0).unwrap_or(10.5);
+    // Word 的倍数行距按这一行里最大的字号算行高：段标记/样式字号（如 Normal 的 10.5pt）可能比正文 run 小，
+    // 只拿段字号算会把 1.6 倍行距按 10.5pt 折算，整篇密排、页数偏少。
+    let font_pt = max_content_font_pt(&content, base_pt);
     if let Some(line) = para.line.filter(|value| *value > 0) {
         let rule = para.line_rule.as_deref().unwrap_or("auto");
         let ratio = if rule == "auto" {
@@ -1691,9 +1819,10 @@ fn parse_paragraph(
             // 记录原稿是「倍数行距」还是「固定值」：倍数行距回写时必须仍是 auto，
             // 否则 1.6 倍会被压成按 10.5pt 折算的固定值，整篇少排好几页。
             attrs.insert("lineRule".into(), json!(rule));
-            // Word 的「1.6 倍行距」是相对单倍行高（含字体自身行高，约 1.2em），
+            // Word 的「1.6 倍行距」是相对单倍行高（宋体单倍约 1.3em，含字体上下伸部），
             // 不是 CSS 的 1.6em；按 1.6em 渲染会让整篇密排、页数偏少。
-            let line_em = if rule == "auto" { ratio * 1.2 } else { ratio };
+            // 1.3 这个系数是拿老师真实复习卷跟 Word 出 PDF 逐行对齐出来的：1.2 每页多挤两行。
+            let line_em = if rule == "auto" { ratio * 1.3 } else { ratio };
             let mut px_height = (line_em * font_pt * 96.0 / 72.0 * 10.0).round() / 10.0;
             // 文档网格：行距不是「固定值」时，这一行占几个格就顶几格高。
             // Word 的固定行距（lineRule=exact）优先级高于文档网格，不再吸附到网格，
@@ -1745,6 +1874,36 @@ fn parse_paragraph(
         let ilvl = para.ilvl.unwrap_or(0);
         if let Some(level) = styles.numbering.level(num_id, ilvl) {
             let bullet = level.fmt == "bullet";
+            // w:suff="nothing"：编号是题号（「8．」「（1）」），直接贴在题干文字前面，没有缩进也不是列表。
+            // 当列表排会凭空多出 1.5em 左缩进，短行被挤折、整篇多出一页。
+            if level.suff == "nothing" && !bullet && ilvl == 0 {
+                let value = {
+                    let entry = counters.entry((num_id, ilvl)).or_insert(level.start);
+                    let v = *entry;
+                    *entry += 1;
+                    v
+                };
+                let label = format_list_label(&level.text, &level.fmt, value);
+                let mut content = content;
+                if let Some(first) = content.first_mut() {
+                    if first.get("type").and_then(Value::as_str) == Some("text") {
+                        let old = first.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                        first["text"] = json!(format!("{label}{old}"));
+                    } else {
+                        let marks = first.get("marks").cloned().unwrap_or(Value::Null);
+                        let mut node = serde_json::Map::new();
+                        node.insert("type".into(), json!("text"));
+                        node.insert("text".into(), json!(label));
+                        if !marks.is_null() {
+                            node.insert("marks".into(), marks);
+                        }
+                        content.insert(0, Value::Object(node));
+                    }
+                } else {
+                    content.push(json!({ "type": "text", "text": label }));
+                }
+                return Some(json!({ "type": "paragraph", "attrs": attrs, "content": content }));
+            }
             let key = format!("{num_id}:{ilvl}");
             attrs.insert("listLevel".into(), json!(ilvl));
             attrs.insert("listKey".into(), json!(key.clone()));
@@ -1761,6 +1920,11 @@ fn parse_paragraph(
             } else {
                 list_attrs.insert("start".into(), json!(level.start));
                 list_attrs.insert("numFormat".into(), json!(num_format_css(&level.fmt)));
+                // 编号后缀（一、 / 1、 / 1． / （1））来自 lvlText，不还原的话全变成默认的「1.」
+                let suffix = list_suffix(&level.text);
+                if !suffix.is_empty() {
+                    list_attrs.insert("listSuffix".into(), json!(suffix));
+                }
             }
             let list_type = if bullet { "bulletList" } else { "orderedList" };
             return Some(json!({
@@ -1781,6 +1945,7 @@ fn parse_table(
     footnotes: &HashMap<String, String>,
     warnings: &mut Vec<Degradation>,
     grid_px: Option<f64>,
+    counters: &mut HashMap<(i32, u8), i64>,
 ) -> Value {
     let grid: Vec<f64> = table
         .children()
@@ -1826,7 +1991,7 @@ fn parse_table(
             let mut content = Vec::new();
             for child in cell.children().filter(Node::is_element) {
                 if child.has_tag_name((W_NS, "p")) {
-                    if let Some(node) = parse_paragraph(child, styles, rels, media, footnotes, warnings, grid_px) {
+                    if let Some(node) = parse_paragraph(child, styles, rels, media, footnotes, warnings, grid_px, counters) {
                         content.push(node);
                     }
                 } else if child.has_tag_name((W_NS, "tbl")) {
@@ -1963,10 +2128,32 @@ fn parse_page(sect: Node, rels: &HashMap<String, Relationship>, zip: &mut ZipArc
         "page" if footer_xml.contains("PAGE") => "{page}".to_string(),
         _ => footer.unwrap_or_default(),
     };
+    // 分栏（w:cols）：老师的手抄报/知识点梳理常是 A3 横向双栏，不读这个会把两栏连成一行
+    let mut columns: u32 = 1;
+    let mut column_gap: f64 = 12.7;
+    if let Some(cols) = find_child(sect, "cols") {
+        if let Some(num) = cols.attribute((W_NS, "num")).and_then(|value| value.parse::<u32>().ok()) {
+            columns = num.clamp(1, 6);
+        }
+        if let Some(raw) = cols.attribute((W_NS, "space")).and_then(|value| value.parse::<f64>().ok()) {
+            if raw > 0.0 {
+                column_gap = (raw / 1440.0 * 25.4 * 10.0).round() / 10.0;
+            }
+        }
+        if let Some(col) = find_child(cols, "col") {
+            if let Some(raw) = col.attribute((W_NS, "space")).and_then(|value| value.parse::<f64>().ok()) {
+                if raw > 0.0 {
+                    column_gap = (raw / 1440.0 * 25.4 * 10.0).round() / 10.0;
+                }
+            }
+        }
+    }
     let header_first = find_child(sect, "titlePg").is_some();
     let header_xml = read_part_xml(sect, "headerReference", Some("default"), rels, zip).unwrap_or_default();
     let (header_font, header_size, header_bold, header_align) = header_run_style(&header_xml, zip);
     json!({
+        "columns": columns,
+        "columnGapMm": column_gap,
         "paper": paper,
         "widthMm": width,
         "heightMm": height,
@@ -2643,8 +2830,15 @@ fn section_xml(page: &Value, has_rels: bool) -> String {
             side("right")
         )
     };
+    let cols = page.get("columns").and_then(Value::as_u64).unwrap_or(1).clamp(1, 6);
+    let cols_xml = if cols > 1 {
+        let gap = page.get("columnGapMm").and_then(Value::as_f64).unwrap_or(12.7);
+        format!("<w:cols w:num=\"{}\" w:space=\"{}\"/>", cols, twip(gap))
+    } else {
+        String::new()
+    };
     format!(
-        "<w:sectPr>{header}{first}{even}{footer}{border}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>{title_pg}</w:sectPr>",
+        "<w:sectPr>{header}{first}{even}{footer}{border}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>{cols_xml}{title_pg}</w:sectPr>",
         twip(width),
         twip(height),
         twip(top),
